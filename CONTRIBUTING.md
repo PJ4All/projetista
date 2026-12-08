@@ -14,6 +14,7 @@ Open an issue with:
 ## Development
 
 ```sh
+git clone https://github.com/23Edu4rd0/projetista
 cd projetista
 cargo run                     # opens the interface (http://127.0.0.1:7878)
 cargo test                    # unit tests

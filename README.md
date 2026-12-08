@@ -76,7 +76,7 @@ The gear at the bottom of the side bar opens *Settings*. Changes apply at once a
 
 ### Download the desktop app (recommended)
 
-Installers are attached to each [release](https://github.com/23Edu4rd0/challenge1-data-science/releases):
+Installers are attached to each [release](https://github.com/23Edu4rd0/projetista/releases):
 
 | System | File |
 |---|---|
@@ -105,6 +105,7 @@ Run it without arguments to open the interface in your browser instead of a wind
 You need [Rust](https://rustup.rs) 1.85 or newer.
 
 ```sh
+git clone https://github.com/23Edu4rd0/projetista
 cd projetista
 cargo build --release
 ./target/release/projetista        # command line; opens the interface in a browser

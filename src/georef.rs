@@ -69,7 +69,7 @@ impl Transform {
 
 pub fn user_agent() -> String {
     format!(
-        "Projetista/{} (+https://github.com/23Edu4rd0/challenge1-data-science)",
+        "Projetista/{} (+https://github.com/23Edu4rd0/projetista)",
         env!("CARGO_PKG_VERSION")
     )
 }

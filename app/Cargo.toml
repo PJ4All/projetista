@@ -4,7 +4,7 @@ version = "0.5.0"
 edition = "2024"
 description = "Projetista desktop app: everyday tools for network designers in a native window."
 license = "GPL-3.0-or-later"
-repository = "https://github.com/23Edu4rd0/challenge1-data-science"
+repository = "https://github.com/23Edu4rd0/projetista"
 publish = false
 
 [[bin]]
