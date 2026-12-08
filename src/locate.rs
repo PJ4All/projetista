@@ -357,6 +357,117 @@ fn zones_for_timezone(tz: &str) -> &'static [u8] {
     }
 }
 
+/// The UTM zone most people in a Brazilian time zone work in: the one with
+/// the big cities. A best guess, shown with low confidence.
+fn likely_zone(tz: &str) -> Option<u8> {
+    Some(match tz {
+        "America/Rio_Branco" | "America/Eirunepe" => 19,
+        "America/Porto_Velho" | "America/Boa_Vista" | "America/Manaus" => 20,
+        "America/Cuiaba" | "America/Campo_Grande" | "America/Santarem" => 21,
+        "America/Belem" | "America/Araguaina" => 22,
+        "America/Sao_Paulo" => 23,
+        "America/Bahia" | "America/Fortaleza" => 24,
+        "America/Recife" | "America/Maceio" | "America/Noronha" => 25,
+        _ => return None,
+    })
+}
+
+/// Where a UTM position (easting, northing) falls in each zone of the region.
+pub fn zone_candidates(c: (f64, f64), datum: Datum) -> Vec<Candidate> {
+    let mut out = vec![];
+    for zone in 17..=25u8 {
+        for south in [true, false] {
+            let (lat, lon) = geo::utm_to_sirgas(c.0, c.1, zone, south, datum);
+            if lat.is_finite() && in_region(lat, lon) {
+                out.push(Candidate {
+                    zone,
+                    south,
+                    lat,
+                    lon,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The zone picked among `candidates`, and why.
+pub struct ZoneGuess {
+    pub index: usize,
+    pub key: &'static str,
+    pub why: &'static str,
+    pub confidence: &'static str,
+}
+
+/// Picks a zone without asking, from the user's recent projects, then the
+/// computer's time zone. `None` only when there is no clue at all.
+pub fn guess_zone(
+    candidates: &[Candidate],
+    northing: f64,
+    recent: &[(f64, f64)],
+    timezone: Option<&str>,
+) -> Option<ZoneGuess> {
+    let guess = |index, key, why, confidence| {
+        Some(ZoneGuess {
+            index,
+            key,
+            why,
+            confidence,
+        })
+    };
+    let near_recent = |cd: &Candidate| {
+        recent
+            .iter()
+            .map(|r| geo::distance(cd.lat, cd.lon, r.0, r.1))
+            .fold(f64::MAX, f64::min)
+    };
+    if let Some((i, _)) = candidates
+        .iter()
+        .enumerate()
+        .map(|(i, cd)| (i, near_recent(cd)))
+        .filter(|(_, d)| *d < 300_000.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+    {
+        return guess(
+            i,
+            "near_recent",
+            "placed near one of your recent projects",
+            "medium",
+        );
+    }
+    let tz_zones = timezone.map(zones_for_timezone).unwrap_or(&[]);
+    let by_tz: Vec<usize> = (0..candidates.len())
+        .filter(|&i| {
+            tz_zones.contains(&candidates[i].zone)
+                && candidates[i].south == (northing > 5_000_000.0)
+        })
+        .collect();
+    if let [i] = by_tz[..] {
+        return guess(
+            i,
+            "from_timezone",
+            "chosen from your computer's time zone",
+            "low",
+        );
+    }
+    if candidates.len() == 1 {
+        return guess(
+            0,
+            "single_zone",
+            "the only zone that falls in South America",
+            "low",
+        );
+    }
+    let likely = timezone.and_then(likely_zone)?;
+    let i = by_tz.into_iter().find(|&i| candidates[i].zone == likely)?;
+    guess(
+        i,
+        "timezone_likely",
+        "the most likely zone for your computer's time zone; check the map",
+        "low",
+    )
+}
+
 fn summary(t: &Transform, pts: &[(f64, f64)]) -> (f64, f64) {
     t.to_geo(georef::center(pts))
 }
@@ -681,94 +792,41 @@ pub fn locate(d: &Drawing, inp: &Input) -> Result<Report> {
     let mut candidates = vec![];
     if let Some(pre) = projected_pre {
         let c = pre.apply(georef::center(&pts));
-        for zone in 17..=25u8 {
-            for south in [true, false] {
-                let (la, lo) = geo::utm_to_sirgas(c.0, c.1, zone, south, datum);
-                if la.is_finite() && in_region(la, lo) {
-                    candidates.push(Candidate {
-                        zone,
-                        south,
-                        lat: la,
-                        lon: lo,
-                    });
-                }
-            }
-        }
-        let near_recent = |cd: &Candidate| {
-            inp.recent
-                .iter()
-                .map(|r| geo::distance(cd.lat, cd.lon, r.0, r.1))
-                .fold(f64::MAX, f64::min)
-        };
-        let mut by_recent: Vec<&Candidate> = candidates
-            .iter()
-            .filter(|cd| near_recent(cd) < 300_000.0)
-            .collect();
-        by_recent.sort_by(|a, b| near_recent(a).total_cmp(&near_recent(b)));
+        candidates = zone_candidates(c, datum);
         let tz_zones = inp
             .timezone
             .as_deref()
             .map(zones_for_timezone)
             .unwrap_or(&[]);
-        let by_tz: Vec<&Candidate> = candidates
-            .iter()
-            .filter(|cd| tz_zones.contains(&cd.zone) && cd.south == (c.1 > 5_000_000.0))
-            .collect();
-        let pick =
-            |cd: &Candidate, why: String, key: &'static str, conf: &'static str, mut log: Log| {
-                let t = Transform {
-                    pre,
-                    description: format!(
-                        "UTM zone {}{} {} — {why}",
-                        cd.zone,
-                        if cd.south { "S" } else { "N" },
-                        datum.name()
-                    ),
-                    ..Transform::utm(cd.zone, cd.south, datum)
-                };
-                log.add(
-                    true,
-                    key,
-                    t.description.clone(),
-                    &[(
-                        "zone",
-                        format!("{}{}", cd.zone, if cd.south { "S" } else { "N" }),
-                    )],
-                );
-                Report {
-                    steps: log.0,
-                    transform: Some(t),
-                    candidates: candidates.clone(),
-                    needs_input: false,
-                    confidence: conf,
-                }
+        if let Some(g) = guess_zone(&candidates, c.1, &inp.recent, inp.timezone.as_deref()) {
+            let cd = &candidates[g.index];
+            let t = Transform {
+                pre,
+                description: format!(
+                    "UTM zone {}{} {} — {}",
+                    cd.zone,
+                    if cd.south { "S" } else { "N" },
+                    datum.name(),
+                    g.why
+                ),
+                ..Transform::utm(cd.zone, cd.south, datum)
             };
-        if let Some(cd) = by_recent.first() {
-            return Ok(pick(
-                cd,
-                "placed near one of your recent projects".into(),
-                "near_recent",
-                "medium",
-                log,
-            ));
-        }
-        if by_tz.len() == 1 {
-            return Ok(pick(
-                by_tz[0],
-                "chosen from your computer's time zone".into(),
-                "from_timezone",
-                "low",
-                log,
-            ));
-        }
-        if candidates.len() == 1 {
-            return Ok(pick(
-                &candidates[0],
-                "the only zone that falls in South America".into(),
-                "single_zone",
-                "low",
-                log,
-            ));
+            log.add(
+                true,
+                g.key,
+                t.description.clone(),
+                &[(
+                    "zone",
+                    format!("{}{}", cd.zone, if cd.south { "S" } else { "N" }),
+                )],
+            );
+            return Ok(Report {
+                steps: log.0,
+                transform: Some(t),
+                candidates: candidates.clone(),
+                needs_input: false,
+                confidence: g.confidence,
+            });
         }
         log.add(
             false,
@@ -876,10 +934,16 @@ mod tests {
             timezone: Some("America/Manaus".into()),
             ..Default::default()
         };
-        assert!(
-            locate(&d, &inp).unwrap().needs_input,
-            "Manaus spans 3 zones"
-        );
+        // Manaus spans 3 zones: the one with the city is picked, without asking.
+        let r = locate(&d, &inp).unwrap();
+        assert!(!r.needs_input && r.confidence == "low");
+        assert_eq!(r.transform.unwrap().zone, 20);
+        assert_eq!(r.steps.last().unwrap().key, "timezone_likely");
+        let inp = Input {
+            timezone: Some("America/Sao_Paulo".into()),
+            ..Default::default()
+        };
+        assert_eq!(locate(&d, &inp).unwrap().transform.unwrap().zone, 23);
         let inp = Input {
             timezone: Some("America/Cuiaba".into()),
             ..Default::default()

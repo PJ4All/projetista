@@ -595,9 +595,34 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
                 json!({"files": names, "count": rows.len(), "file": download("presentations.zip", &bytes)}),
             )
         }
-        "coord" => Ok(
-            json!({"rows": ops::coord(&s(&v, "text").unwrap_or_default(), datum(&v, "datum").unwrap_or_default())?}),
-        ),
+        "coord" => {
+            let mut text = s(&v, "text").unwrap_or_default();
+            let datum = datum(&v, "datum").unwrap_or_default();
+            // "E N" without a zone: work the zone out instead of asking.
+            let nums: Vec<f64> = text
+                .split([' ', ',', ';', '\t'])
+                .filter(|x| !x.is_empty())
+                .map_while(|x| x.parse().ok())
+                .collect();
+            let mut step = Value::Null;
+            if let [e, n] = nums[..]
+                && text.split_whitespace().count() <= 2
+                && (100_000.0..=900_000.0).contains(&e)
+                && (0.0..=10_000_000.0).contains(&n)
+            {
+                let recent: Vec<(f64, f64)> =
+                    serde_json::from_value(v["recent"].clone()).unwrap_or_default();
+                let cands = locate::zone_candidates((e, n), datum);
+                let g = locate::guess_zone(&cands, n, &recent, s(&v, "timezone").as_deref())
+                    .context("NO_ZONE: the UTM zone could not be worked out; add it, e.g. 23S")?;
+                let cd = &cands[g.index];
+                let z = format!("{}{}", cd.zone, if cd.south { "S" } else { "N" });
+                text = format!("{e} {n} {z}");
+                step = json!({"key": g.key, "ok": true, "vars": {"zone": z},
+                    "text": format!("UTM zone {z} — {}", g.why)});
+            }
+            Ok(json!({"rows": ops::coord(&text, datum)?, "zone_step": step}))
+        }
         "geocode" => {
             let a = s(&v, "address").context("NO_ADDRESS: type an address")?;
             let p = georef::geocode(&a)?;
@@ -621,18 +646,57 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
         "points" => {
             let u = upload(&v, "file")?;
             let rows = pptx::read_rows(&st.save(&u)?)?;
+            let col_a = s(&v, "col_a").context("NO_COLUMN: choose the latitude/easting column")?;
+            let col_b =
+                s(&v, "col_b").context("NO_COLUMN: choose the longitude/northing column")?;
+            let datum = datum(&v, "datum").unwrap_or_default();
+            let typed = s(&v, "zone").and_then(|z| {
+                z.trim()
+                    .trim_end_matches(['S', 's', 'N', 'n'])
+                    .trim()
+                    .parse::<u8>()
+                    .ok()
+            });
+            let utm = v["utm"].as_bool().unwrap_or(false) || typed.is_some();
+            // UTM without a zone: work it out like for drawings, from the
+            // user's recent projects and the computer's time zone.
+            let (mut zone, mut south, mut step) = (typed, None, Value::Null);
+            if utm {
+                let c = ops::columns_center(&rows, &col_a, &col_b).with_context(|| {
+                    format!("NO_POINTS: no row has numbers in columns \"{col_a}\" and \"{col_b}\"")
+                })?;
+                south = match s(&v, "hemisphere").as_deref() {
+                    Some("N") => Some(false),
+                    Some("S") => Some(true),
+                    _ => Some(c.1 > 5_000_000.0),
+                };
+                if zone.is_none() {
+                    let recent: Vec<(f64, f64)> =
+                        serde_json::from_value(v["recent"].clone()).unwrap_or_default();
+                    let cands = locate::zone_candidates(c, datum);
+                    let g = locate::guess_zone(&cands, c.1, &recent, s(&v, "timezone").as_deref())
+                        .context("NO_ZONE: the UTM zone could not be worked out; type it in")?;
+                    let cd = &cands[g.index];
+                    zone = Some(cd.zone);
+                    south = Some(cd.south);
+                    let z = format!("{}{}", cd.zone, if cd.south { "S" } else { "N" });
+                    step = json!({"key": g.key, "ok": true, "vars": {"zone": z},
+                        "text": format!("UTM zone {z} — {}", g.why)});
+                }
+            }
             let op = ops::PointOptions {
-                col_a: s(&v, "col_a").context("NO_COLUMN: choose the latitude/easting column")?,
-                col_b: s(&v, "col_b").context("NO_COLUMN: choose the longitude/northing column")?,
-                zone: s(&v, "zone").and_then(|z| z.parse().ok()),
-                south: s(&v, "hemisphere").as_deref() != Some("N"),
-                datum: datum(&v, "datum").unwrap_or_default(),
+                col_a,
+                col_b,
+                zone,
+                south: south.unwrap_or(true),
+                datum,
                 name: s(&v, "name"),
                 group_by: s(&v, "group_by"),
             };
             let (doc, msg) = ops::points_to_doc(&rows, &u.stem(), &op)?;
             Ok(json!({
                 "message": msg,
+                "zone_step": step,
                 "geojson": kmz::to_geojson(&doc),
                 "groups": kmz::group_summary(&doc),
                 "file": download(&format!("{}.kmz", u.stem()), &kml::kmz_bytes(&kmz::to_kml(&doc, 8, None), &[])?),

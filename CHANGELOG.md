@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **Fewer questions.** When a drawing has UTM coordinates but no zone, and your computer's time zone spans several UTM zones, Projetista now places it in the most likely zone (the one with the big cities) instead of asking. The result is marked low confidence, and *Wrong place?* lists the other zones.
+- **Points spreadsheet → KMZ:** the UTM zone and hemisphere are worked out automatically, the same way; you can still type them.
+- **Coordinate converter:** an easting and northing typed without a zone (`333400 7394600`) are converted, with the zone worked out automatically.
+
 ## 0.5.0
 
 ### Added

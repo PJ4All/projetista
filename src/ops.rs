@@ -201,6 +201,26 @@ pub struct PointOptions {
     pub group_by: Option<String>,
 }
 
+/// Middle of the values in two numeric columns (median, so a few bad rows do
+/// not move it), or `None` when no row has numbers in both.
+pub fn columns_center(rows: &[Row], col_a: &str, col_b: &str) -> Option<(f64, f64)> {
+    let num = |l: &Row, c: &str| {
+        l.iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(c))
+            .and_then(|(_, v)| v.trim().replace(',', ".").parse::<f64>().ok())
+    };
+    let (mut a, mut b): (Vec<f64>, Vec<f64>) = rows
+        .iter()
+        .filter_map(|l| Some((num(l, col_a)?, num(l, col_b)?)))
+        .unzip();
+    if a.is_empty() {
+        return None;
+    }
+    a.sort_by(f64::total_cmp);
+    b.sort_by(f64::total_cmp);
+    Some((a[a.len() / 2], b[b.len() / 2]))
+}
+
 /// Spreadsheet of points -> KML document.
 pub fn points_to_doc(rows: &[Row], title: &str, op: &PointOptions) -> Result<(Doc, String)> {
     let mut doc = Doc {

@@ -493,7 +493,7 @@ async function locate(extra = {}) {
 function stepText(s) {
   if (LANG !== 'en' && has('step.' + s.key)) {
     const title = t('step.' + s.key, s.vars);
-    const detailed = ['fit_reference', 'zone_given', 'geodata', 'zone_in_text', 'address_in_text', 'address_in_name', 'near_recent', 'from_timezone', 'single_zone', 'geocode_failed'];
+    const detailed = ['fit_reference', 'zone_given', 'geodata', 'zone_in_text', 'address_in_text', 'address_in_name', 'near_recent', 'from_timezone', 'single_zone', 'timezone_likely', 'geocode_failed'];
     return esc(title) + (detailed.includes(s.key) ? `<small>${esc(s.text)}</small>` : '');
   }
   return esc(s.text);
@@ -1034,8 +1034,10 @@ const coordTable = rows => `<table style="margin-top:14px"><tr><th>Datum</th><th
   rows.map(l => `<tr><td><b>${esc(l.datum)}</b></td><td>${l.lat}<br>${l.lon}</td><td>${esc(l.utm)}</td><td>${l.epsg}</td></tr>`).join('') + '</table>';
 const mapsLink = (lat, lon) => `<p class="muted"><a href="https://maps.google.com/?q=${lat},${lon}" target="_blank">${esc(t('tools.open_maps'))} ↗</a></p>`;
 $('#co-go').onclick = e => busy(e.currentTarget, async () => {
-  const j = await api('coord', {text: $('#co-text').value, datum: $('#co-datum').value});
-  $('#co-res').innerHTML = coordTable(j.rows) + mapsLink(j.rows[0].lat, j.rows[0].lon);
+  const j = await api('coord', {text: $('#co-text').value, datum: $('#co-datum').value,
+    recent: recent(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone});
+  $('#co-res').innerHTML = (j.zone_step ? `<p class="muted" style="margin-top:14px">${stepText(j.zone_step)}</p>` : '') +
+    coordTable(j.rows) + mapsLink(j.rows[0].lat, j.rows[0].lon);
 });
 $('#co-text').onkeydown = e => e.key === 'Enter' && $('#co-go').click();
 async function geocodeShow(address) {
@@ -1082,8 +1084,9 @@ $('#pt-go').onclick = e => busy(e.currentTarget, async () => {
   if (!files['pt-drop']) throw new Error(t('err.NO_FILE'));
   const utm = $('#pt-type').value === 'utm';
   const j = await api('points', {file: files['pt-drop'], col_a: $('#pt-a').value, col_b: $('#pt-b').value,
-    zone: utm ? $('#pt-zone').value : '', hemisphere: $('#pt-hem').value, datum: $('#pt-datum').value, name: $('#pt-name').value, group_by: $('#pt-group').value});
-  $('#pt-log').innerHTML = `<div class="ok">${esc(j.message)}</div>`;
+    utm, zone: utm ? $('#pt-zone').value : '', hemisphere: utm ? $('#pt-hem').value : '', datum: $('#pt-datum').value, name: $('#pt-name').value, group_by: $('#pt-group').value,
+    recent: recent(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone});
+  $('#pt-log').innerHTML = `<div class="ok">${esc(j.message)}${j.zone_step ? `<br><small>${stepText(j.zone_step)}</small>` : ''}</div>`;
   $('#pt-map').style.display = '';
   ptView.show(j.geojson, j.groups);
   offerDownload('#pt-res', j.file);

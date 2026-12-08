@@ -204,12 +204,17 @@ function check(cond, msg) {
   await page.click('#co-go');
   await page.waitForSelector('#co-res table');
   check(/29183/.test(await page.textContent('#co-res')), 'SAD69 coordinate converted');
+  await page.fill('#co-text', '333400 7394600');
+  await page.click('#co-go');
+  await page.waitForFunction(() => /23S/.test(document.querySelector('#co-res').textContent));
+  check(true, 'UTM coordinate without a zone converted (zone worked out)');
   await upload('pt-drop', 'poles.csv');
   await page.waitForSelector('#pt-op', {state: 'visible'});
   check(await page.inputValue('#pt-type') === 'utm', 'UTM columns detected in spreadsheet');
-  await page.fill('#pt-zone', '23');
+  check(await page.inputValue('#pt-zone') === '', 'UTM zone left to the program');
   const [dl5] = await Promise.all([page.waitForEvent('download'), page.click('#pt-go')]);
   check(dl5.suggestedFilename().endsWith('.kmz'), 'points KMZ downloaded');
+  check(/23S/.test(await page.textContent('#pt-log')), 'UTM zone worked out on its own: ' + (await page.textContent('#pt-log')).replace(/\s+/g, ' '));
   await page.waitForTimeout(600);
   await shot('tools');
 
