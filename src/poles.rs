@@ -9,8 +9,10 @@
 use crate::geo::{self, GRS80};
 use rstar::{PointDistance, RTree, primitives::GeomWithData, primitives::Line};
 
-/// Default distance from a pole to the closest cable, in metres.
-pub const TOLERANCE_M: f64 = 19.0;
+/// Default distance from a pole to the closest cable, in metres. A wire is fixed to its own pole,
+/// so a pole farther than this is not the one it hangs from: poles across the street are about
+/// 10 m away, and the default must not reach them.
+pub const TOLERANCE_M: f64 = 8.0;
 
 /// Two poles of one cable this close along it are competing for the same wire. Poles on one side
 /// of a street are usually 25 m or more apart, and those across the street stand about a road
@@ -257,8 +259,8 @@ mod tests {
     fn keeps_the_pole_on_the_cable_and_drops_the_one_across_the_road() {
         let poles = [
             pole("colado", 300_100.0, 7_000_003.0),
-            // 16 m from the cable (inside the tolerance) and 13 m from `colado`.
-            pole("distante", 300_100.0, 7_000_016.0),
+            // 7.5 m from the cable (inside the tolerance, across the street) and 5.5 m from `colado`.
+            pole("distante", 300_100.0, 7_000_007.5),
             // 40 m from the cable: outside the tolerance.
             pole("fora", 300_100.0, 7_000_040.0),
             // 40 m along the cable from `colado`: a legitimate next pole.
@@ -271,7 +273,7 @@ mod tests {
         assert_eq!(used_ids(&verdicts), vec!["colado", "proximo"]);
         let distante = verdicts.iter().find(|v| v.id == "distante").unwrap();
         assert!(!distante.used);
-        assert!((distante.cable_distance_m.unwrap() - 16.0).abs() < 0.5);
+        assert!((distante.cable_distance_m.unwrap() - 7.5).abs() < 0.5);
         let fora = verdicts.iter().find(|v| v.id == "fora").unwrap();
         assert_eq!(fora.cable_distance_m, None);
     }
@@ -327,8 +329,8 @@ mod tests {
         let cable = vec![lonlat(east, 0.0), lonlat(east, 200.0)];
         let poles = vec![
             pole("near", east + 2.0, 100.0),
-            pole("across", east + 11.0, 101.0),
-            pole("far_along", east + 11.0, 150.0),
+            pole("across", east + 7.0, 101.0),
+            pole("far_along", east + 5.0, 150.0),
         ];
         let verdicts = pair(&poles, &[cable], ZONE, true, TOLERANCE_M, 0.0);
         let used = |id: &str| verdicts.iter().find(|v| v.id == id).unwrap().used;

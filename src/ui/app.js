@@ -1611,7 +1611,7 @@ $('#poles-s4-back').onclick = () => poleGo(3);
 $('#poles-link').onclick = click => busy(click.currentTarget, async () => {
   const pairing = $('#poles-pair').value;
   const j = await api('poles/link', {lines: poleFinalLines(), poles: pole.poles, zone: poleZone(),
-    tolerance_m: Number($('#poles-tol').value) || 19, pairing_m: pairing === '' ? null : Number(pairing)});
+    tolerance_m: Number($('#poles-tol').value) || 8, pairing_m: pairing === '' ? null : Number(pairing)});
   Object.assign(pole, {verdicts: j.verdicts, pairing: j.pairing_m, overrides: new Map()});
   poleRefresh(true);
 });
