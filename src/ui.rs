@@ -633,11 +633,7 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
                 .context("NO_CABLES: send the cable lines first")?;
             let poles = json_poles(&v);
             let zone = v["zone"].as_u64().unwrap_or(23) as u8;
-            let tolerance_m = v["tolerance_m"].as_f64().unwrap_or(crate::poles::TOLERANCE_M);
-            // Default: half of the span measured along the cables, so legitimate neighbours are not dropped.
-            let pairing_m = v["pairing_m"].as_f64().unwrap_or_else(|| {
-                crate::poles::cable_span_m(&poles, &lines, zone, true, tolerance_m).map_or(0.0, |span| span / 2.0)
-            });
+            let reach_m = v["reach_m"].as_f64().unwrap_or(crate::poles::REACH_M);
             // Wires tied to the pole they hang from: `cable` is a line index, `pole` a pole ID.
             let anchors: Vec<crate::poles::Anchor> = v["anchors"]
                 .as_array()
@@ -652,7 +648,8 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
                         .collect()
                 })
                 .unwrap_or_default();
-            let verdicts = crate::poles::pair_anchored(&poles, &lines, zone, true, tolerance_m, pairing_m, &anchors);
+            let crate::poles::Link { verdicts, bare_m } =
+                crate::poles::link(&poles, &lines, zone, true, reach_m, &anchors);
             let used = verdicts.iter().filter(|verdict| verdict.used).count();
             let verdict_json: Vec<Value> = verdicts
                 .iter()
@@ -660,7 +657,7 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
                 .collect();
             Ok(json!({
                 "verdicts": verdict_json,
-                "pairing_m": pairing_m,
+                "bare_m": bare_m,
                 "used": used,
                 "unused": verdicts.len() - used,
             }))

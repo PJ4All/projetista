@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **Each cable is followed pole by pole.** The used poles are the chain that goes with the cable from end to end, on one side of the street, even when the cable is drawn metres away from them. Link a wire to a pole to choose the side.
 - **Poles from the BDGD, with no extra file.** Load the cables KMZ and Projetista finds the municipalities the cables cross and the distributor that serves them, from the ANEEL map of distributors. It reads only the pole table of that distributor's BDGD (about 170 MB, once; then kept in the cache folder), and keeps the poles in the cables' area. Tested with Cemig (Itaúna, MG) and EDP SP (São José dos Campos, SP).
 - **Native DWG reader**, written in Rust: AutoCAD R13 to 2018 and later open with nothing else to install. It reads geometry, layers, blocks and attributes (dynamic blocks by their original name), texts, units and the geographic location.
 - **Search on the map** (Ctrl+F): objects of the drawing by name or attribute, coordinates and addresses.

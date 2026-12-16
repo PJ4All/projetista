@@ -716,10 +716,8 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
 
     <div class="sec" id="poles-s4" style="display:none">
       <p class="muted" data-i18n="poles.s4_hint">Green poles carry a wire, red poles do not. Click a pole to flip it.</p>
-      <label class="f" data-i18n="poles.tolerance">Tolerance (m)</label>
-      <input type="number" id="poles-tol" value="8" min="1" step="1">
-      <label class="f" data-i18n="poles.pairing">Pairing distance (m), empty for automatic</label>
-      <input type="number" id="poles-pair" min="0" step="0.5" placeholder="auto">
+      <label class="f" data-i18n="poles.tolerance">Farthest a pole can be from its cable (m)</label>
+      <input type="number" id="poles-tol" value="30" min="1" step="1">
       <button class="btn sec block" id="poles-anchor" style="margin-top:12px"><i data-icon="route"></i><span data-i18n="poles.anchor">Link a wire to a pole</span></button>
       <div class="actions">
         <button class="btn sm" id="poles-s4-back"><span data-i18n="poles.back">Back</span></button>

@@ -1429,7 +1429,7 @@ const pole = {
   kept: [], snapped: [], streets: 0, // stage 3: the kept cables and their aligned lines (same order)
   off: new Set(),                   // stage 3: positions in `snapped` the user dropped
   fixing: false,                    // stage 3: 'Fix' mode, where clicks drop cables
-  verdicts: [], pairing: null,      // stage 4: poles/link result
+  verdicts: [], bare: 0,            // stage 4: poles/link result
   overrides: new Map(),             // stage 4 and 5: manual pole flips, pole id -> used
   anchors: new Map(),               // stage 4: wires tied to their pole, cable index -> pole id
   anchorMode: false, anchorPending: null, // stage 4: 'Link a wire' mode, and the cable picked first
@@ -1510,8 +1510,7 @@ function poleInfo() {
   } else if (stage >= 4 && pole.verdicts.length) {
     const usedMap = poleUsedMap();
     const used = [...usedMap.values()].filter(Boolean).length;
-    const pairingText = pole.pairing == null ? '-' : poleNumber(pole.pairing, Number.isInteger(Number(pole.pairing)) ? 0 : 1);
-    text = t('poles.info_link', {used: poleNumber(used), unused: poleNumber(usedMap.size - used), pairing: pairingText});
+    text = t('poles.info_link', {used: poleNumber(used), unused: poleNumber(usedMap.size - used), bare: poleNumber(pole.bare)});
   }
   $('#poles-info').textContent = text;
   $$('#poles-steps li').forEach((item, position) => {
@@ -1567,7 +1566,7 @@ function poleClick(feature) {
 async function poleSnap(offset) {
   const kept = poleKeptIndexes();
   const j = await api('poles/snap', {lines: kept.map(index => pole.lines[index]), zone: poleZone(), offset_m: offset});
-  Object.assign(pole, {kept, snapped: j.lines, streets: j.streets, off: new Set(), fixing: false, verdicts: [], pairing: null, overrides: new Map(),
+  Object.assign(pole, {kept, snapped: j.lines, streets: j.streets, off: new Set(), fixing: false, verdicts: [], bare: 0, overrides: new Map(),
     anchors: new Map(), anchorMode: false, anchorPending: null});
 }
 
@@ -1604,7 +1603,8 @@ $('#poles-load').onclick = click => busy(click.currentTarget, async () => {
   let j;
   try { j = await api('poles/load', {cables: files['poles-cables']}); } finally { stop(); }
   Object.assign(pole, {lines: j.lines, names: j.names || [], poles: j.poles, removed: new Set(), undo: [], kept: [], snapped: [],
-    streets: 0, off: new Set(), fixing: false, verdicts: [], pairing: null, overrides: new Map()});
+    streets: 0, off: new Set(), fixing: false, verdicts: [], bare: 0, overrides: new Map(),
+    anchors: new Map(), anchorMode: false, anchorPending: null});
   poleGo(2);
 });
 // Stage 2: cables to remove
@@ -1637,11 +1637,10 @@ $('#poles-anchor').onclick = () => {
   poleRefresh(false);
 };
 $('#poles-link').onclick = click => busy(click.currentTarget, async () => {
-  const pairing = $('#poles-pair').value;
   const anchors = [...pole.anchors].map(([cable, id]) => ({cable, pole: id}));
   const j = await api('poles/link', {lines: poleFinalLines(), poles: pole.poles, zone: poleZone(), anchors,
-    tolerance_m: Number($('#poles-tol').value) || 8, pairing_m: pairing === '' ? null : Number(pairing)});
-  Object.assign(pole, {verdicts: j.verdicts, pairing: j.pairing_m, overrides: new Map()});
+    reach_m: Number($('#poles-tol').value) || 30});
+  Object.assign(pole, {verdicts: j.verdicts, bare: j.bare_m, overrides: new Map()});
   poleRefresh(true);
 });
 $('#poles-confirm').onclick = () => {
