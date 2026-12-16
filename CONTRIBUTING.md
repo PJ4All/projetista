@@ -44,6 +44,12 @@ node tests/e2e/ui.js http://127.0.0.1:7878 shots/   # also saves screenshots
 - **Tests:** add a unit test for parsing, geodesy and location logic changes. Run the browser test for interface changes.
 - Code, comments and commit messages are in English.
 
+## Releasing
+
+Change the version number in `Cargo.toml`, `app/Cargo.toml` and `app/tauri.conf.json`, add the changes to `CHANGELOG.md`, and merge to `main`.
+The release workflow sees a version with no release yet, creates the `vX.Y.Z` release and attaches the installers and the command-line programs.
+Pushing a `vX.Y.Z` tag also works.
+
 ## License
 
 By contributing, you agree that your contributions are licensed under the GNU GPL v3.0 or later, the license of this project.
