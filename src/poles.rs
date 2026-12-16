@@ -39,6 +39,13 @@ pub struct Verdict {
     pub cable_distance_m: Option<f64>,
 }
 
+/// A wire tied to the pole it hangs from: `cable` indexes the cables, `pole` the poles.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Anchor {
+    pub cable: usize,
+    pub pole: usize,
+}
+
 /// Pairs poles with cables. `cables` are lines in degrees (`lon`, `lat`),
 /// projected to UTM `zone` (`south` for the southern hemisphere) to measure
 /// in metres. SIRGAS 2000 / UTM 23S (EPSG:31983) is `zone = 23, south = true`.
@@ -49,6 +56,20 @@ pub fn pair(
     south: bool,
     tolerance_m: f64,
     pairing_m: f64,
+) -> Vec<Verdict> {
+    pair_anchored(poles, cables, zone, south, tolerance_m, pairing_m, &[])
+}
+
+/// Like `pair`, with wires tied to their poles. An anchored pole is used. A cable with an anchor
+/// takes only the poles on the anchor's side of it, so the poles across the street are not used.
+pub fn pair_anchored(
+    poles: &[Pole],
+    cables: &[Vec<(f64, f64)>],
+    zone: u8,
+    south: bool,
+    tolerance_m: f64,
+    pairing_m: f64,
+    anchors: &[Anchor],
 ) -> Vec<Verdict> {
     let project = |lon: f64, lat: f64| geo::geo_to_utm_el(lat, lon, zone, south, GRS80);
     let pole_points: Vec<[f64; 2]> = poles
@@ -82,20 +103,6 @@ pub fn pair(
     }
     let cable_tree = RTree::bulk_load(segments);
 
-    // Candidates: poles within the tolerance, closest to the cable first. Each one knows the
-    // cable and the place along it that it stands at.
-    let mut candidates: Vec<(f64, usize, usize, f64)> = pole_points
-        .iter()
-        .enumerate()
-        .filter_map(|(index, point)| {
-            let nearest = cable_tree.nearest_neighbor(*point)?;
-            let distance = nearest.geom().distance_2(point).sqrt();
-            let along = nearest.data.start + nearest.data.length * fraction_along(nearest.geom(), point);
-            (distance <= tolerance_m).then_some((distance, index, nearest.data.cable, along))
-        })
-        .collect();
-    candidates.sort_by(|first, second| first.0.total_cmp(&second.0).then(first.1.cmp(&second.1)));
-
     let mut accepted: RTree<GeomWithData<[f64; 2], usize>> = RTree::new();
     let mut verdicts: Vec<Verdict> = poles
         .iter()
@@ -105,11 +112,56 @@ pub fn pair(
             cable_distance_m: None,
         })
         .collect();
-
     // Accepted poles, by cable: their place along it and their distance from it.
     let mut taken: std::collections::HashMap<usize, Vec<(f64, f64)>> = std::collections::HashMap::new();
-    for (distance, index, cable, along) in candidates {
+    // The side of each anchored cable that its anchor pole stands on.
+    let mut anchor_side: std::collections::HashMap<usize, i8> = std::collections::HashMap::new();
+
+    // The anchored poles come first: they are used whatever the tolerance, and they keep their
+    // neighbours on the same side from competing with them.
+    for anchor in anchors {
+        let Some(&point) = pole_points.get(anchor.pole) else { continue };
+        let nearest = cable_tree
+            .iter()
+            .filter(|segment| segment.data.cable == anchor.cable)
+            .min_by(|first, second| first.geom().distance_2(&point).total_cmp(&second.geom().distance_2(&point)));
+        let Some(nearest) = nearest else { continue };
+        let (distance, fraction, side) = place(&point, nearest.geom());
+        let along = nearest.data.start + nearest.data.length * fraction;
+        if verdicts[anchor.pole].used {
+            continue;
+        }
+        verdicts[anchor.pole].cable_distance_m = Some(distance);
+        verdicts[anchor.pole].used = true;
+        accepted.insert(GeomWithData::new(point, anchor.pole));
+        taken.entry(anchor.cable).or_default().push((along, distance));
+        if side != 0 {
+            anchor_side.insert(anchor.cable, side);
+        }
+    }
+
+    // Candidates: poles within the tolerance, closest to the cable first. Each one knows the
+    // cable, the place along it that it stands at and the side it stands on.
+    let mut candidates: Vec<(f64, usize, usize, f64, i8)> = pole_points
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !verdicts[*index].used)
+        .filter_map(|(index, point)| {
+            let nearest = cable_tree.nearest_neighbor(*point)?;
+            let (distance, fraction, side) = place(point, nearest.geom());
+            let along = nearest.data.start + nearest.data.length * fraction;
+            (distance <= tolerance_m).then_some((distance, index, nearest.data.cable, along, side))
+        })
+        .collect();
+    candidates.sort_by(|first, second| first.0.total_cmp(&second.0).then(first.1.cmp(&second.1)));
+
+    for (distance, index, cable, along, side) in candidates {
         let point = pole_points[index];
+        if let Some(&wanted) = anchor_side.get(&cable) {
+            if side != 0 && side != wanted {
+                continue;
+            }
+        }
         verdicts[index].cable_distance_m = Some(distance);
         let near_other = accepted
             .nearest_neighbor(point)
@@ -126,6 +178,29 @@ pub fn pair(
         }
     }
     verdicts
+}
+
+/// Where a point stands against a segment: its distance, how far along the segment (0 to 1) the
+/// nearest place is, and its side: 1 on the left of the segment's direction, -1 on the right, 0 on
+/// the line.
+fn place(point: &[f64; 2], segment: &Line<[f64; 2]>) -> (f64, f64, i8) {
+    let distance = segment.distance_2(point).sqrt();
+    let [ax, ay] = segment.from;
+    let [bx, by] = segment.to;
+    let (dx, dy) = (bx - ax, by - ay);
+    let length = (dx * dx + dy * dy).sqrt();
+    if length == 0.0 {
+        return (distance, 0.0, 0);
+    }
+    let cross = dx * (point[1] - ay) - dy * (point[0] - ax);
+    let side = if (cross / length).abs() < 0.5 {
+        0
+    } else if cross > 0.0 {
+        1
+    } else {
+        -1
+    };
+    (distance, fraction_along(segment, point), side)
 }
 
 /// Where a segment is laid on: which cable, how far along that cable its start is, and its length.
@@ -337,5 +412,26 @@ mod tests {
         assert!(used("near"));
         assert!(!used("across"), "the pole across the street is the same spot");
         assert!(used("far_along"), "a pole 50 m along is another pole");
+    }
+
+    #[test]
+    fn an_anchored_pole_sets_the_side_of_its_cable() {
+        // The wire is anchored to the pole 7 m east of it. The poles 2 m west, nearer, are on the
+        // other side of the street and must not be used.
+        let east = 500_000.0;
+        let cable = vec![lonlat(east, 0.0), lonlat(east, 200.0)];
+        let poles = vec![
+            pole("west_near", east - 2.0, 100.0),
+            pole("east_anchor", east + 7.0, 100.0),
+            pole("west_far", east - 2.0, 150.0),
+            pole("east_far", east + 5.0, 150.0),
+        ];
+        let anchors = [Anchor { cable: 0, pole: 1 }];
+        let verdicts = pair_anchored(&poles, &[cable], ZONE, true, TOLERANCE_M, 0.0, &anchors);
+        let used = |id: &str| verdicts.iter().find(|v| v.id == id).unwrap().used;
+        assert!(used("east_anchor"));
+        assert!(used("east_far"));
+        assert!(!used("west_near"));
+        assert!(!used("west_far"));
     }
 }

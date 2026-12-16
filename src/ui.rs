@@ -638,7 +638,21 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
             let pairing_m = v["pairing_m"].as_f64().unwrap_or_else(|| {
                 crate::poles::cable_span_m(&poles, &lines, zone, true, tolerance_m).map_or(0.0, |span| span / 2.0)
             });
-            let verdicts = crate::poles::pair(&poles, &lines, zone, true, tolerance_m, pairing_m);
+            // Wires tied to the pole they hang from: `cable` is a line index, `pole` a pole ID.
+            let anchors: Vec<crate::poles::Anchor> = v["anchors"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| {
+                            let cable = item["cable"].as_u64()? as usize;
+                            let pole = poles.iter().position(|p| Some(p.id.as_str()) == item["pole"].as_str())?;
+                            Some(crate::poles::Anchor { cable, pole })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let verdicts = crate::poles::pair_anchored(&poles, &lines, zone, true, tolerance_m, pairing_m, &anchors);
             let used = verdicts.iter().filter(|verdict| verdict.used).count();
             let verdict_json: Vec<Value> = verdicts
                 .iter()

@@ -318,6 +318,7 @@ a:hover{text-decoration:underline}
 .pbar-fill{height:100%;width:0;border-radius:999px;background:var(--acc);transition:width .3s ease}
 .pbar-fill.indet{width:35%;animation:pbar 1.2s ease-in-out infinite}
 @keyframes pbar{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+.btn.sec.on{background:var(--acc-soft);color:var(--acc-ink);box-shadow:inset 0 0 0 1px var(--acc-line)}
 .status details{margin-top:8px}
 .status summary{cursor:pointer;font-size:12px;font-weight:550;color:var(--muted);list-style:none;display:inline-flex;align-items:center;gap:6px}
 .status summary::-webkit-details-marker{display:none}
@@ -719,6 +720,7 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
       <input type="number" id="poles-tol" value="8" min="1" step="1">
       <label class="f" data-i18n="poles.pairing">Pairing distance (m), empty for automatic</label>
       <input type="number" id="poles-pair" min="0" step="0.5" placeholder="auto">
+      <button class="btn sec block" id="poles-anchor" style="margin-top:12px"><i data-icon="route"></i><span data-i18n="poles.anchor">Link a wire to a pole</span></button>
       <div class="actions">
         <button class="btn sm" id="poles-s4-back"><span data-i18n="poles.back">Back</span></button>
         <button class="btn block" id="poles-link"><i data-icon="route"></i><span data-i18n="poles.run">Link poles</span></button>

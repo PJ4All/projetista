@@ -1431,6 +1431,8 @@ const pole = {
   fixing: false,                    // stage 3: 'Fix' mode, where clicks drop cables
   verdicts: [], pairing: null,      // stage 4: poles/link result
   overrides: new Map(),             // stage 4 and 5: manual pole flips, pole id -> used
+  anchors: new Map(),               // stage 4: wires tied to their pole, cable index -> pole id
+  anchorMode: false, anchorPending: null, // stage 4: 'Link a wire' mode, and the cable picked first
 };
 
 function poleNumber(value, maxDigits = 0) { return Number(value).toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en', {maximumFractionDigits: maxDigits}); }
@@ -1481,8 +1483,9 @@ function poleDrawAlign(fit) {
 function poleDrawLinked(fit) {
   const verify = pole.stage === 5;
   const usedMap = poleUsedMap();
-  const features = poleFinalLines().map(coords => poleLine(coords, {kind: 'cable', index: -1, _name: '',
-    _group: t(verify ? 'poles.cables' : 'poles.adjusted'), _color: verify ? POLE_COLOR.grey : POLE_COLOR.orange, _width: 2.5}));
+  const features = poleFinalLines().map((coords, index) => poleLine(coords, {kind: 'cable', index, _name: '',
+    _group: t(verify ? 'poles.cables' : 'poles.adjusted'), _color: verify ? POLE_COLOR.grey : POLE_COLOR.orange,
+    _width: pole.anchorPending === index || pole.anchors.has(index) ? 5 : 2.5}));
   pole.poles.forEach(item => features.push(poleDot(item, usedMap.get(item.id))));
   poleShow(features, [t(verify ? 'poles.cables' : 'poles.adjusted'), t('poles.used'), t('poles.unused')], fit);
 }
@@ -1502,7 +1505,9 @@ function poleInfo() {
   if (stage === 1 && pole.lines.length) text = t('poles.info_loaded', {cables: poleNumber(pole.lines.length), poles: poleNumber(pole.poles.length)});
   if (stage === 2) text = t('poles.info_cables', {kept: poleNumber(poleKeptIndexes().length), removed: poleNumber(pole.removed.size)});
   if (stage === 3) text = t('poles.info_streets', {streets: poleNumber(pole.streets), dropped: poleNumber(pole.off.size)});
-  if (stage >= 4 && pole.verdicts.length) {
+  if (stage === 4 && pole.anchorMode) {
+    text = pole.anchorPending != null ? t('poles.anchor_pending') : t('poles.anchor_on', {linked: poleNumber(pole.anchors.size)});
+  } else if (stage >= 4 && pole.verdicts.length) {
     const usedMap = poleUsedMap();
     const used = [...usedMap.values()].filter(Boolean).length;
     const pairingText = pole.pairing == null ? '-' : poleNumber(pole.pairing, Number.isInteger(Number(pole.pairing)) ? 0 : 1);
@@ -1515,10 +1520,12 @@ function poleInfo() {
     else item.removeAttribute('aria-current');
   });
   $('#poles-fix').classList.toggle('on', pole.fixing);
+  $('#poles-anchor').classList.toggle('on', pole.anchorMode);
 }
 function poleGo(stage) {
   pole.stage = stage;
   if (stage !== 3) pole.fixing = false;
+  if (stage !== 4) { pole.anchorMode = false; pole.anchorPending = null; }
   POLE_SECTIONS.forEach((id, position) => { $('#' + id).style.display = position + 1 === stage ? '' : 'none'; });
   poleRefresh(true);
 }
@@ -1533,8 +1540,24 @@ function poleClick(feature) {
     return poleRefresh(false);
   }
   if (pole.stage === 3 && pole.fixing && kind === 'adjusted') {
+    // The cable indexes change when a cable is dropped: the links made so far no longer apply.
+    pole.anchors.clear(); pole.anchorPending = null;
     if (pole.off.has(index)) pole.off.delete(index); else pole.off.add(index);
     return poleRefresh(false);
+  }
+  if (pole.stage === 4 && pole.anchorMode) {
+    // A wire is picked, then the pole it hangs from. Picking a linked wire again unlinks it.
+    if (kind === 'cable') {
+      if (pole.anchors.has(index)) pole.anchors.delete(index);
+      else pole.anchorPending = pole.anchorPending === index ? null : index;
+      return poleRefresh(false);
+    }
+    if (kind === 'pole' && pole.anchorPending != null) {
+      pole.anchors.set(pole.anchorPending, index);
+      pole.anchorPending = null;
+      return poleRefresh(false);
+    }
+    return;
   }
   if ((pole.stage === 4 || pole.stage === 5) && kind === 'pole') {
     pole.overrides.set(index, !poleUsedMap().get(index));
@@ -1544,7 +1567,8 @@ function poleClick(feature) {
 async function poleSnap(offset) {
   const kept = poleKeptIndexes();
   const j = await api('poles/snap', {lines: kept.map(index => pole.lines[index]), zone: poleZone(), offset_m: offset});
-  Object.assign(pole, {kept, snapped: j.lines, streets: j.streets, off: new Set(), fixing: false, verdicts: [], pairing: null, overrides: new Map()});
+  Object.assign(pole, {kept, snapped: j.lines, streets: j.streets, off: new Set(), fixing: false, verdicts: [], pairing: null, overrides: new Map(),
+    anchors: new Map(), anchorMode: false, anchorPending: null});
 }
 
 // Stage 1: load
@@ -1608,9 +1632,14 @@ $('#poles-s3-back').onclick = () => poleGo(2);
 $('#poles-ok').onclick = () => poleGo(4);
 // Stage 4: link the poles
 $('#poles-s4-back').onclick = () => poleGo(3);
+$('#poles-anchor').onclick = () => {
+  pole.anchorMode = !pole.anchorMode; pole.anchorPending = null;
+  poleRefresh(false);
+};
 $('#poles-link').onclick = click => busy(click.currentTarget, async () => {
   const pairing = $('#poles-pair').value;
-  const j = await api('poles/link', {lines: poleFinalLines(), poles: pole.poles, zone: poleZone(),
+  const anchors = [...pole.anchors].map(([cable, id]) => ({cable, pole: id}));
+  const j = await api('poles/link', {lines: poleFinalLines(), poles: pole.poles, zone: poleZone(), anchors,
     tolerance_m: Number($('#poles-tol').value) || 8, pairing_m: pairing === '' ? null : Number(pairing)});
   Object.assign(pole, {verdicts: j.verdicts, pairing: j.pairing_m, overrides: new Map()});
   poleRefresh(true);
