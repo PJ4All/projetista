@@ -15,7 +15,7 @@
 @font-face{font-family:"JetBrains Mono";src:url(/fonts/jetbrains-mono.woff2) format("woff2");font-weight:100 800;font-style:normal;font-display:block}
 :root,html[data-theme=light]{
   --page:#f2f3f6; --rail:#ffffff; --rail-line:rgba(17,20,28,.07);
-  --glass:rgba(255,255,255,.9); --solid:#ffffff; --raised:#ffffff;
+  --glass:rgba(250,251,253,.88); --sheen:linear-gradient(160deg,rgba(255,255,255,.75),rgba(255,255,255,0) 38%); --rim:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 1px rgba(255,255,255,.35); --veil:rgba(255,255,255,.93); --solid:#ffffff; --raised:#ffffff;
   --fill:rgba(17,20,28,.045); --fill-2:rgba(17,20,28,.08); --fill-3:rgba(17,20,28,.12);
   --line:rgba(17,20,28,.08); --line-2:rgba(17,20,28,.14);
   --text:#14161d; --text-2:#3d4250; --muted:#6c7282; --faint:#9aa0ad;
@@ -30,7 +30,7 @@
 }
 html[data-theme=dark]{
   --page:#0d0f13; --rail:#111318; --rail-line:rgba(255,255,255,.06);
-  --glass:rgba(21,24,31,.80); --solid:#171a21; --raised:#1d2029;
+  --glass:rgba(21,24,31,.86); --sheen:linear-gradient(160deg,rgba(255,255,255,.09),rgba(255,255,255,0) 38%); --rim:inset 0 1px 0 rgba(255,255,255,.16),inset 0 0 0 1px rgba(255,255,255,.03); --veil:rgba(21,24,31,.92); --solid:#171a21; --raised:#1d2029;
   --fill:rgba(255,255,255,.05); --fill-2:rgba(255,255,255,.085); --fill-3:rgba(255,255,255,.13);
   --line:rgba(255,255,255,.08); --line-2:rgba(255,255,255,.14);
   --text:#eef0f5; --text-2:#c4c9d4; --muted:#8e95a5; --faint:#646b7a;
@@ -47,11 +47,12 @@ html[data-theme=dark]{
   --f:"Inter","Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;
   --mono:"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace;
   --grad:linear-gradient(135deg,var(--acc-2) 0%,var(--acc) 100%);
-  --h:36px; --r:10px; --r-lg:16px; --pw:392px; --gap:14px; --px:18px; --fs:13.5px; --blur:blur(22px) saturate(170%);
+  --h:36px; --r:10px; --r-lg:16px; --pw:392px; --gap:14px; --px:18px; --fs:13.5px;
 }
 html.compact{--h:30px; --r:8px; --px:14px; --fs:12.5px; --pw:360px}
-html.no-glass{--blur:none}
-html.no-glass{--glass:var(--solid)}
+/* The glass is a translucent tint with a sheen and a bright rim. There is no backdrop-filter on
+   purpose: blurring the map again for every frame made the whole app slow. */
+html.no-glass{--glass:var(--solid);--veil:var(--solid);--sheen:none;--rim:0 0 transparent}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 body{font:var(--fs)/1.5 var(--f);font-feature-settings:"cv11","ss01";color:var(--text);background:var(--page);display:flex;overflow:hidden;-webkit-font-smoothing:antialiased}
@@ -64,7 +65,7 @@ i[data-icon]{display:inline-flex;font-style:normal}
 ::-webkit-scrollbar-thumb{background:var(--fill-3);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
 ::-webkit-scrollbar-thumb:hover{background-color:var(--muted)}
 ::-webkit-scrollbar-track{background:transparent}
-.glass{background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border:1px solid var(--line);box-shadow:var(--shadow)}
+.glass{background:var(--glass);background-image:var(--sheen);border:1px solid var(--line);box-shadow:var(--rim),var(--shadow)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 /* ---------- side rail */
@@ -87,12 +88,6 @@ nav button:focus-visible,.iconbtn:focus-visible{outline:2px solid var(--acc);out
 #settings-btn:hover svg,html.settings-open #settings-btn svg{transform:rotate(60deg)}
 html.settings-open #settings-btn{color:var(--acc-ink);background:var(--acc-soft)}
 html.is-app #quit{display:none}
-#cad-conv{display:flex}
-.conv{display:grid;place-items:center;width:40px;height:26px;border-radius:8px;font:600 9.5px var(--f);letter-spacing:.04em;color:var(--muted);text-decoration:none;position:relative}
-.conv i{position:absolute;top:3px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px var(--rail)}
-.conv.warn i{background:var(--warn)}
-.conv span{display:none}
-a.conv:hover{background:var(--fill);color:var(--text)}
 
 /* ---------- screens */
 main{flex:1;min-width:0;height:100%;position:relative}
@@ -105,7 +100,7 @@ main{flex:1;min-width:0;height:100%;position:relative}
 .panel{position:absolute;left:var(--gap);top:var(--gap);max-height:calc(100% - 2 * var(--gap));width:var(--pw);z-index:800;border-radius:20px;overflow:hidden auto;overscroll-behavior:contain;transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .2s}
 .screen.active .panel{animation:slide .3s cubic-bezier(.2,.8,.2,1)}
 .screen.split.collapsed .panel{transform:translateX(calc(-100% - var(--gap) - 4px));opacity:0;pointer-events:none}
-.panel-toggle{all:unset;position:absolute;z-index:810;top:var(--gap);left:calc(var(--gap) + var(--pw) + 10px);width:34px;height:34px;display:grid;place-items:center;border-radius:12px;cursor:pointer;color:var(--text-2);background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border:1px solid var(--line);box-shadow:var(--shadow);transition:left .28s cubic-bezier(.2,.8,.2,1),background .15s}
+.panel-toggle{all:unset;position:absolute;z-index:810;top:var(--gap);left:calc(var(--gap) + var(--pw) + 10px);width:34px;height:34px;display:grid;place-items:center;border-radius:12px;cursor:pointer;color:var(--text-2);background:var(--veil);border:1px solid var(--line);box-shadow:var(--shadow);transition:left .28s cubic-bezier(.2,.8,.2,1),background .15s}
 .panel-toggle svg{width:17px;height:17px;transition:transform .28s}
 .panel-toggle:hover{color:var(--acc-ink);background:var(--solid)}
 .screen.split.collapsed .panel-toggle{left:var(--gap)}
@@ -131,7 +126,7 @@ details.sec>summary:hover{color:var(--acc-ink)}
 .page-head .badge svg{width:22px;height:22px}
 .page-head h1{font-size:22px}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
-.card{background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px 20px;box-shadow:var(--shadow-sm);transition:box-shadow .2s,transform .2s}
+.card{background:var(--veil);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px 20px;box-shadow:var(--shadow-sm);transition:box-shadow .2s,transform .2s}
 .card:hover{box-shadow:var(--shadow)}
 .card h3{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-size:14px;font-weight:620;letter-spacing:-.01em}
 .card h3 i{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;background:var(--acc-soft);color:var(--acc-ink)}
@@ -143,34 +138,36 @@ details.sec>summary:hover{color:var(--acc-ink)}
 .split .map .leaflet-top.leaflet-left{top:48px}
 .split.collapsed .map .leaflet-left{left:4px}
 .split.collapsed .map .leaflet-top.leaflet-left{top:48px}
-.map-empty{position:absolute;left:calc(50% + (var(--pw) + var(--gap)) / 2);top:50%;transform:translate(-50%,-50%);z-index:700;background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border:1px solid var(--line);border-radius:18px;padding:22px 26px 20px;color:var(--text-2);box-shadow:var(--shadow);pointer-events:none;max-width:340px;text-align:center;font-size:13px;line-height:1.5}
+.map-empty{position:absolute;left:calc(50% + (var(--pw) + var(--gap)) / 2);top:50%;transform:translate(-50%,-50%);z-index:700;background:var(--veil);border:1px solid var(--line);border-radius:18px;padding:22px 26px 20px;color:var(--text-2);box-shadow:var(--shadow);max-width:340px;text-align:center;font-size:13px;line-height:1.5}
 .map-empty::before{content:"";display:block;width:44px;height:44px;margin:0 auto 12px;border-radius:13px;background:var(--grad);-webkit-mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M14.106%205.553a2%202%200%200%200%201.788%200l3.659-1.83A1%201%200%200%201%2021%204.619v12.764a1%201%200%200%201-.553.894l-4.553%202.277a2%202%200%200%201-1.788%200l-4.212-2.106a2%202%200%200%200-1.788%200l-3.659%201.83A1%201%200%200%201%203%2019.381V6.618a1%201%200%200%201%20.553-.894l4.553-2.277a2%202%200%200%201%201.788%200z%22/%3E%3Cpath%20d%3D%22M15%205.764v15%22/%3E%3Cpath%20d%3D%22M9%203.236v15%22/%3E%3C/svg%3E") center/30px no-repeat,linear-gradient(#000,#000);-webkit-mask-composite:xor;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M14.106%205.553a2%202%200%200%200%201.788%200l3.659-1.83A1%201%200%200%201%2021%204.619v12.764a1%201%200%200%201-.553.894l-4.553%202.277a2%202%200%200%201-1.788%200l-4.212-2.106a2%202%200%200%200-1.788%200l-3.659%201.83A1%201%200%200%201%203%2019.381V6.618a1%201%200%200%201%20.553-.894l4.553-2.277a2%202%200%200%201%201.788%200z%22/%3E%3Cpath%20d%3D%22M15%205.764v15%22/%3E%3Cpath%20d%3D%22M9%203.236v15%22/%3E%3C/svg%3E") center/30px no-repeat exclude,linear-gradient(#000,#000)}
 #pt-map .map-empty{left:50%}
 .map.adjusting{box-shadow:inset 0 0 0 3px var(--acc);cursor:move}
 .map.picking,.map.picking .leaflet-interactive{cursor:crosshair}
-.map-hint{position:absolute;left:calc(50% + (var(--pw) + var(--gap)) / 2);top:16px;transform:translateX(-50%);z-index:900;background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);color:var(--text);border:1px solid var(--line);padding:8px 14px;border-radius:999px;font-size:12.5px;font-weight:500;pointer-events:none;display:none;white-space:nowrap;box-shadow:var(--shadow)}
+.map-hint{position:absolute;left:calc(50% + (var(--pw) + var(--gap)) / 2);top:16px;transform:translateX(-50%);z-index:900;background:var(--veil);color:var(--text);border:1px solid var(--line);padding:8px 14px;border-radius:999px;font-size:12.5px;font-weight:500;pointer-events:none;display:none;white-space:nowrap;box-shadow:var(--shadow)}
 .map-hint.show{display:block;animation:rise .2s ease}
 .leaflet-container{font:12px/1.4 var(--f);background:var(--page)}
-.leaflet-bar{border:1px solid var(--line)!important;box-shadow:var(--shadow)!important;border-radius:12px!important;overflow:hidden;background:var(--glass)!important;backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur)}
+.leaflet-bar{border:1px solid var(--line)!important;box-shadow:var(--shadow)!important;border-radius:12px!important;overflow:hidden;background:var(--veil)!important}
 .leaflet-bar a{width:34px!important;height:34px!important;line-height:34px!important;background:transparent!important;color:var(--text)!important;border-bottom-color:var(--line)!important;display:grid!important;place-items:center;border-radius:0!important;transition:background .15s}
 .leaflet-bar a:hover{background:var(--fill-2)!important;color:var(--acc-ink)!important}
 .leaflet-bar a svg{width:17px;height:17px}
 .leaflet-bar a.leaflet-disabled{color:var(--faint)!important}
-.leaflet-control-scale-line{border:1.5px solid var(--text-2);border-top:0;background:var(--glass);color:var(--text);font:500 10.5px var(--mono);border-radius:0 0 4px 4px}
-.leaflet-control-attribution{font-size:10px;background:var(--glass)!important;color:var(--muted);border-radius:8px 0 0 0;backdrop-filter:var(--blur)}
+.leaflet-control-scale-line{border:1.5px solid var(--text-2);border-top:0;background:var(--veil);color:var(--text);font:500 10.5px var(--mono);border-radius:0 0 4px 4px}
+.leaflet-control-attribution{font-size:10px;background:var(--veil)!important;color:var(--muted);border-radius:8px 0 0 0}
 .leaflet-control-attribution a{color:var(--muted)}
-.basemaps{display:flex;gap:2px;padding:3px;background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow)}
+.leaflet-right .basemaps{margin:0 10px 8px 0!important}
+.basemaps{display:flex;gap:2px;padding:3px;background:var(--veil);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow)}
 .basemaps button{all:unset;padding:6px 13px;cursor:pointer;font-size:12px;font-weight:550;color:var(--text-2);border-radius:999px;transition:background .15s,color .15s}
 .basemaps button:hover{background:var(--fill-2);color:var(--text)}
 .basemaps button.on{background:var(--grad);color:#fff;box-shadow:0 4px 12px -4px rgba(242,89,29,.6)}
-.coords{display:flex;align-items:center;background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border:1px solid var(--line);border-radius:999px;font:11.5px var(--mono);color:var(--text);white-space:nowrap;margin:0 10px 6px 0!important;box-shadow:var(--shadow-sm);overflow:hidden}
+.coords{display:flex;align-items:center;background:var(--veil);border:1px solid var(--line);border-radius:999px;font:11.5px var(--mono);color:var(--text);white-space:nowrap;margin:0 10px 6px 0!important;box-shadow:var(--shadow-sm);overflow:hidden}
 .coords span{padding:4px 11px;white-space:pre}
 .coords span+span{border-left:1px solid var(--line)}
 .coords .z{color:#fff;background:var(--grad);font-weight:600}
 .coords:empty,html.no-coords .coords{display:none}
-.legend-box{background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);width:248px;font-size:12.5px;overflow:hidden;color:var(--text);margin:14px 14px 0 0!important}
+.legend-box{background:var(--glass);background-image:var(--sheen);border:1px solid var(--line);border-radius:16px;box-shadow:var(--rim),var(--shadow);width:248px;font-size:12.5px;overflow:hidden;color:var(--text);margin:14px 14px 0 0!important}
 .legend-box .lb-head{display:flex;align-items:center;gap:8px;padding:10px 12px;font-weight:600;cursor:pointer;user-select:none}
 .legend-box .lb-head svg{width:15px;height:15px;color:var(--acc-ink)}
+.legend-box .li{display:inline-flex;flex:0 0 auto;color:var(--text-2)}.legend-box .li svg{width:14px;height:14px}
 .legend-box .lb-head span{margin-left:auto;color:var(--muted);font:500 11px var(--mono);background:var(--fill);padding:1px 7px;border-radius:999px}
 .legend-box .lb-head::after{content:"";width:6px;height:6px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(45deg);margin:-3px 2px 0 2px;transition:transform .2s}
 .legend-box.collapsed .lb-head::after{transform:rotate(-45deg);margin-top:0}
@@ -191,7 +188,7 @@ html[data-labels=sm] .leaflet-tooltip.lbl{font-size:10.5px}
 html[data-labels=lg] .leaflet-tooltip.lbl{font-size:14.5px}
 .leaflet-tooltip.lbl::before{display:none}
 .map.light-base .leaflet-tooltip.lbl{color:#14161d;text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff}
-.leaflet-popup-content-wrapper{border-radius:14px;box-shadow:var(--shadow-lg);background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);color:var(--text);border:1px solid var(--line);padding:0;overflow:hidden}
+.leaflet-popup-content-wrapper{border-radius:14px;box-shadow:var(--shadow-lg);background:var(--veil);color:var(--text);border:1px solid var(--line);padding:0;overflow:hidden}
 .leaflet-popup-tip{background:var(--solid)}
 .leaflet-container a.leaflet-popup-close-button{color:var(--muted);top:6px;right:6px}
 .leaflet-popup-content{margin:0;min-width:230px}
@@ -206,6 +203,40 @@ html[data-labels=lg] .leaflet-tooltip.lbl{font-size:14.5px}
 .zone-pin span{position:absolute;transform:translate(-50%,calc(-100% - 8px));background:var(--grad);color:#fff;border-radius:999px;padding:4px 11px;font:600 12px var(--f);white-space:nowrap;box-shadow:0 6px 16px -4px rgba(0,0,0,.5);cursor:pointer;transition:transform .15s}
 .zone-pin span::after{content:"";position:absolute;left:50%;bottom:-6px;margin-left:-6px;border:6px solid transparent;border-top-color:var(--acc);border-bottom:0}
 .zone-pin span:hover{transform:translate(-50%,calc(-100% - 10px)) scale(1.06)}
+
+.map-empty p{margin:0 0 14px}
+.tile{overflow:hidden}
+.grey-tiles .tile img{filter:grayscale(1) brightness(1.04)}
+.tile img{position:absolute;left:0;top:0;width:100%;height:100%;image-rendering:auto}
+.leaflet-container .tile img{max-width:none!important;max-height:none!important}
+.map.measuring,.map.measuring .leaflet-interactive{cursor:crosshair}
+.leaflet-bar a.on{background:var(--acc-soft)!important;color:var(--acc-ink)!important}
+.map-search{position:absolute;z-index:850;left:calc(var(--gap) + var(--pw) + 56px);top:var(--gap);width:330px;display:none;align-items:center;background:var(--raised);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
+.split.collapsed .map-search{left:56px}
+#pt-map .map-search{left:56px;width:260px}
+.map-search.show{display:flex;animation:rise .15s ease}
+.map-search>svg{margin-left:12px;color:var(--muted)}
+.map-search input,.map-search input:focus{border:0;background:none;box-shadow:none}
+.map-search .ac-list{max-height:360px}
+.map-search .ac-list div{display:flex;gap:10px;align-items:flex-start}
+.map-search .ac-list div.cur{background:var(--acc-soft)}
+.map-search .ac-list svg{margin-top:2px;color:var(--acc-ink)}
+.map-search .ac-list span{min-width:0;overflow-wrap:anywhere}
+.map-search .ac-list small{display:block;color:var(--muted);font-size:11.5px}
+.legend-box.collapsed .lb-in{display:none}
+.lb-tools{display:flex;gap:6px;padding:0 10px 8px}
+.lb-tools input{flex:1;min-width:0;height:28px;font-size:12px;padding:0 9px}
+.lb-tools button,.legend-box .only{all:unset;cursor:pointer;font-size:11.5px;font-weight:550;color:var(--text-2);padding:0 9px;line-height:28px;border-radius:8px;background:var(--fill)}
+.lb-tools button:hover,.legend-box .only:hover{background:var(--fill-3);color:var(--text)}
+.lb-tools button:focus-visible,.legend-box .only:focus-visible{outline:2px solid var(--acc)}
+.legend-box .only{line-height:19px;height:19px;white-space:nowrap;opacity:0;width:0;padding:0;overflow:hidden}
+.legend-box label:hover .only,.legend-box .only:focus-visible{opacity:1;width:auto;padding:0 7px}
+.spot{padding:8px;display:flex;flex-direction:column;gap:2px}
+.spot button{all:unset;cursor:pointer;padding:6px 26px 6px 8px;border-radius:8px}
+.spot button:hover,.spot button:focus-visible{background:var(--fill-2)}
+.spot span{display:block;font-size:11px;color:var(--muted)}
+.spot b{font:500 12px var(--mono);white-space:pre}
+.spot a{padding:6px 8px;font-size:12px}
 
 /* ---------- controls */
 label.f{display:block;font-size:12px;font-weight:550;color:var(--text-2);margin:12px 0 5px}
@@ -249,6 +280,14 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}
 .drop.full{border-style:solid;border-color:var(--line);background:var(--solid);box-shadow:var(--shadow-sm)}
 .drop.full .dz{background:var(--grad);color:#fff;box-shadow:0 6px 14px -6px rgba(242,89,29,.7)}
 .drop.full:hover{border-color:var(--acc-line)}
+.lately{display:flex;flex-direction:column;margin-top:8px}
+.lately:empty{display:none}
+.lately small{color:var(--muted);font-size:11.5px;padding:2px 8px}
+.lately button{all:unset;display:flex;gap:9px;align-items:center;padding:5px 8px;border-radius:8px;cursor:pointer;color:var(--text-2);font-size:12.5px}
+.lately button:hover,.lately button:focus-visible{background:var(--fill);color:var(--text)}
+.lately span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lately svg{color:var(--muted)}
+.check.far{align-items:flex-start;font-size:12.5px;padding:9px 11px;border-radius:11px;background:var(--warn-soft)}
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
 .chip{padding:3px 10px;border-radius:999px;font-size:12px;border:1px solid var(--line);background:var(--fill);cursor:pointer;user-select:none;display:inline-flex;gap:6px;align-items:center;line-height:18px;color:var(--text-2);transition:background .15s,border-color .15s,color .15s}
 .chip:hover{border-color:var(--line-2)}
@@ -272,18 +311,29 @@ a:hover{text-decoration:underline}
 .status.warn{background:var(--warn-soft)}.status.warn>svg{color:var(--warn)}
 .status.ask{background:var(--acc-soft)}.status.ask>svg{color:var(--acc-ink)}
 .status.busy{color:var(--muted)}.status.busy .spin{color:var(--acc)}
+.pbar{margin-top:12px;animation:rise .25s ease}
+.pbar-label{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted);margin-bottom:7px}
+.pbar-label b{color:var(--text-2);font-weight:550;font-variant-numeric:tabular-nums}
+.pbar-track{height:6px;border-radius:999px;background:var(--fill);overflow:hidden}
+.pbar-fill{height:100%;width:0;border-radius:999px;background:var(--acc);transition:width .3s ease}
+.pbar-fill.indet{width:35%;animation:pbar 1.2s ease-in-out infinite}
+@keyframes pbar{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
 .status details{margin-top:8px}
 .status summary{cursor:pointer;font-size:12px;font-weight:550;color:var(--muted);list-style:none;display:inline-flex;align-items:center;gap:6px}
 .status summary::-webkit-details-marker{display:none}
 .status summary::before{content:"";width:5px;height:5px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .2s}
 .status details[open] summary::before{transform:rotate(45deg)}
 .status summary:hover{color:var(--text)}
-.steps{list-style:none;margin:8px 0 0;padding:0;font-size:12px;display:flex;flex-direction:column;gap:2px}
-.steps li{display:flex;gap:8px;padding:4px 6px;border-radius:7px}
-.steps li:hover{background:var(--fill)}
-.steps .i{flex:0 0 16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700;margin-top:1px}
-.steps .y{background:var(--ok);color:#fff}.steps .n{background:var(--fill-2);color:var(--muted)}
-.steps small{display:block;color:var(--muted)}
+.stepper{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;font-size:12px;color:var(--muted)}
+.stepper li{display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center}
+.stepper li[aria-current="step"]{color:var(--text);font-weight:600}
+.stepper .n{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--fill-2);color:var(--muted);font-size:11px;font-weight:700}
+.stepper .y{background:var(--acc);color:#fff}
+.actions{display:flex;gap:8px;margin-top:12px;align-items:center}
+.actions .btn{flex:1 1 auto;justify-content:center}
+.actions .btn.sm{flex:0 0 auto;height:var(--h);padding:0 14px}
+.actions .btn.block{margin-top:0}
+.actions input{flex:1 1 auto;min-width:0}
 .cb{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:12px}
 .cb>div{background:var(--fill);border-radius:11px;padding:8px 11px;min-width:0}
 .cb .w2{grid-column:span 2}.cb .w3{grid-column:span 3}
@@ -308,7 +358,7 @@ a:hover{text-decoration:underline}
 .toast.show{transform:translate(-50%,0);opacity:1}
 .toast button{all:unset;cursor:pointer;color:var(--acc-ink);font-weight:600;margin-left:6px;white-space:nowrap}
 .toast button:hover{text-decoration:underline}
-.overlay{position:fixed;inset:0;background:var(--scrim);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);z-index:9998;display:none;place-items:center}
+.overlay{position:fixed;inset:0;background:var(--scrim);z-index:9998;display:none;place-items:center}
 .overlay.show{display:grid;animation:fade .15s ease}
 .overlay>div{background:var(--raised);border:2px dashed var(--acc-line);border-radius:26px;padding:42px 64px;text-align:center;color:var(--text);font-size:18px;font-weight:650;box-shadow:var(--shadow-lg);animation:rise .2s ease}
 .overlay>div::before{content:"";display:block;width:56px;height:56px;margin:0 auto 16px;border-radius:17px;background:var(--grad);-webkit-mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%203v12%22/%3E%3Cpath%20d%3D%22m17%208-5-5-5%205%22/%3E%3Cpath%20d%3D%22M21%2015v4a2%202%200%200%201-2%202H5a2%202%200%200%201-2-2v-4%22/%3E%3C/svg%3E") center/30px no-repeat,linear-gradient(#000,#000);-webkit-mask-composite:xor;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%203v12%22/%3E%3Cpath%20d%3D%22m17%208-5-5-5%205%22/%3E%3Cpath%20d%3D%22M21%2015v4a2%202%200%200%201-2%202H5a2%202%200%200%201-2-2v-4%22/%3E%3C/svg%3E") center/30px no-repeat exclude,linear-gradient(#000,#000)}
@@ -394,14 +444,15 @@ html.settings-open .drawer{transform:none;visibility:visible}
 .switch input:checked+i{background:var(--grad)}
 .switch input:checked+i::after{transform:translateX(16px)}
 .switch input:focus-visible+i{outline:2px solid var(--acc);outline-offset:2px}
+.keys{padding:6px 14px!important}
+.keys div{display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;color:var(--text-2)}
+kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--line-2);border-radius:6px;padding:1px 7px;color:var(--text)}
 .about{margin:16px 4px 0;border-radius:14px;background:var(--fill);padding:14px;display:flex;flex-direction:column;gap:10px}
 .about-top{display:flex;gap:12px;align-items:center}
 .about-top img,.about-top svg.logo{width:44px;height:44px;margin:0}
 .about-top b{display:block;font-size:14px}
 .about p{margin:0;font-size:12px;color:var(--text-2);line-height:1.5}
 
-/* Not enough room for the base-map switch and the coordinates side by side: stack them. */
-@media(max-width:1280px){.coords{margin-bottom:58px!important}}
 
 @media(max-width:880px){
   body{overflow:auto;flex-direction:column}
@@ -419,6 +470,7 @@ html.settings-open .drawer{transform:none;visibility:visible}
   .screen.split .map{position:relative;height:60vh;margin:0 10px 10px;border-radius:16px;overflow:hidden}
   .split .map .leaflet-left,.split.collapsed .map .leaflet-left{left:0}
   .map-empty,.map-hint{left:50%}
+  .map-search,.split.collapsed .map-search{left:56px}
   .cols{grid-template-columns:1fr}
 }
 </style>
@@ -430,11 +482,11 @@ html.settings-open .drawer{transform:none;visibility:visible}
     <button data-t="cad" class="active" data-i18n-title="nav.cad" title="CAD → KMZ"><i data-icon="drafting-compass"></i><span data-i18n="nav.cad_s">CAD</span></button>
     <button data-t="edit" data-i18n-title="nav.edit" title="KMZ Editor & Viewer"><i data-icon="map"></i><span data-i18n="nav.edit_s">Editor</span></button>
     <button data-t="map" data-i18n-title="nav.map" title="Rules Mapper"><i data-icon="list-filter"></i><span data-i18n="nav.map_s">Rules</span></button>
+    <button data-t="poles" data-i18n-title="nav.poles" title="Poles"><i data-icon="map-pin"></i><span data-i18n="nav.poles_s">Poles</span></button>
     <button data-t="ppt" data-i18n-title="nav.ppt" title="Presentations"><i data-icon="presentation"></i><span data-i18n="nav.ppt_s">Slides</span></button>
     <button data-t="tools" data-i18n-title="nav.tools" title="Tools"><i data-icon="wrench"></i><span data-i18n="nav.tools_s">Tools</span></button>
   </nav>
   <div class="rail-bottom">
-    <div id="cad-conv"></div>
     <button class="iconbtn" id="settings-btn" data-i18n-title="set.title" title="Settings" aria-controls="settings"><i data-icon="settings"></i></button>
     <button class="iconbtn quit" id="quit" data-i18n-title="side.quit" title="Quit Projetista"><i data-icon="power"></i></button>
   </div>
@@ -443,7 +495,7 @@ html.settings-open .drawer{transform:none;visibility:visible}
 <main>
 <!-- ================= CAD → KMZ ================= -->
 <section class="screen split active" id="cad">
-  <div class="map" id="cad-map"><div class="map-empty" data-i18n="cad.map_empty">Open a drawing to see it here. Check that it sits in the right place before sending it.</div></div>
+  <div class="map" id="cad-map"></div>
   <div class="panel glass">
     <div class="panel-head">
       <span class="badge"><i data-icon="drafting-compass"></i></span>
@@ -455,10 +507,11 @@ html.settings-open .drawer{transform:none;visibility:visible}
       <div id="cad-status"></div>
       <div id="cad-ask" style="display:none">
         <label class="f" data-i18n="cad.where">Where is this project?</label>
-        <div class="ac"><input type="text" id="cad-address" data-i18n-ph="cad.address_ph" placeholder="Street, number, city"><div class="ac-list" id="cad-ac"></div></div>
+        <div class="ac"><input type="text" id="cad-address" data-i18n-ph="cad.place_ph" placeholder="Address or lat, long"><div class="ac-list" id="cad-ac"></div></div>
         <p class="muted" data-i18n="cad.or_click">…or click the spot on the map. The markers show where the drawing would land in each UTM zone; click the right one.</p>
       </div>
       <div id="cad-cb"></div>
+      <label class="check far" id="cad-far" style="display:none"><input type="checkbox" id="cad-skipfar"><span id="cad-far-t"></span></label>
       <div class="result" id="cad-res"></div>
       <div class="toolbar" id="cad-actions" style="display:none;margin-top:10px">
         <button class="btn sec sm" id="cad-adjust-btn"><i data-icon="move"></i><span data-i18n="cad.adjust">Adjust position</span></button>
@@ -485,6 +538,7 @@ html.settings-open .drawer{transform:none;visibility:visible}
         <div id="adj-shift" class="muted" style="margin-top:8px"></div>
         <div class="toolbar" style="margin-top:10px">
           <button class="btn sec sm" id="adj-match"><i data-icon="crosshair"></i><span data-i18n="adj.match">Match points</span></button>
+          <button class="btn sec sm" id="adj-undo" disabled title="Ctrl+Z"><i data-icon="undo-2"></i><span data-i18n="adj.undo">Undo</span></button>
           <button class="btn sec sm" id="adj-reset"><i data-icon="rotate-ccw"></i><span data-i18n="adj.reset">Reset</span></button>
         </div>
         <div id="adj-match-info" class="muted" style="margin-top:6px"></div>
@@ -519,7 +573,7 @@ html.settings-open .drawer{transform:none;visibility:visible}
 
 <!-- ================= KMZ EDITOR ================= -->
 <section class="screen split" id="edit">
-  <div class="map" id="edit-map"><div class="map-empty" data-i18n="edit.map_empty">Open a KMZ to see it here.</div></div>
+  <div class="map" id="edit-map"><div class="map-empty"><p data-i18n="edit.map_empty">Open a KMZ to see it here.</p><button class="btn" data-open="edit-drop"><i data-icon="folder-open"></i><span data-i18n="edit.open">Open KMZ</span></button></div></div>
   <div class="panel glass">
     <div class="panel-head">
       <span class="badge"><i data-icon="map"></i></span>
@@ -571,7 +625,7 @@ html.settings-open .drawer{transform:none;visibility:visible}
 
 <!-- ================= RULES MAPPER ================= -->
 <section class="screen split" id="map">
-  <div class="map" id="map-map"><div class="map-empty" data-i18n="map.map_empty">Open a KMZ, create rules and see the coloured result here.</div></div>
+  <div class="map" id="map-map"><div class="map-empty"><p data-i18n="map.map_empty">Open a KMZ, create rules and see the coloured result here.</p><button class="btn" data-open="map-drop"><i data-icon="folder-open"></i><span data-i18n="edit.open">Open KMZ</span></button></div></div>
   <div class="panel glass">
     <div class="panel-head">
       <span class="badge"><i data-icon="list-filter"></i></span>
@@ -600,6 +654,85 @@ html.settings-open .drawer{transform:none;visibility:visible}
       <button class="btn block" id="map-go"><i data-icon="sparkles"></i><span data-i18n="map.apply">Apply rules</span></button>
       <div class="result" id="map-res"></div>
       <div id="map-table"></div>
+    </div>
+  </div>
+  <button class="panel-toggle glass" data-i18n-title="common.toggle_panel" title="Show or hide the panel"><i data-icon="chevron-left"></i></button>
+</section>
+
+<!-- ================= POLES ================= -->
+<section class="screen split" id="poles">
+  <div class="map" id="poles-map"></div>
+  <div class="panel glass">
+    <div class="panel-head">
+      <span class="badge"><i data-icon="map-pin"></i></span>
+      <div><h1 data-i18n="poles.title">Poles</h1>
+      <p data-i18n="poles.sub">Find the poles the cables really hang from. Used poles are green, the others red.</p></div>
+    </div>
+    <ol class="stepper" id="poles-steps" aria-label="Etapas">
+      <li><span class="n">1</span><span data-i18n="poles.step_load">Load</span></li>
+      <li><span class="n">2</span><span data-i18n="poles.step_cables">Cables</span></li>
+      <li><span class="n">3</span><span data-i18n="poles.step_align">Align</span></li>
+      <li><span class="n">4</span><span data-i18n="poles.step_link">Link</span></li>
+      <li><span class="n">5</span><span data-i18n="poles.step_verify">Verify</span></li>
+    </ol>
+    <div class="muted" id="poles-info" style="margin:10px 0 0;padding:0 var(--px)"></div>
+
+    <div class="sec" id="poles-s1">
+      <div class="sec-title" data-i18n="poles.cables">Cables</div>
+      <div class="drop" data-accept=".kmz,.kml" id="poles-cables"></div>
+      <label class="f" data-i18n="poles.zone">UTM zone (southern hemisphere)</label>
+      <input type="number" id="poles-zone" value="23" min="1" max="60">
+      <button class="btn block" id="poles-load" style="margin-top:12px"><i data-icon="upload"></i><span data-i18n="poles.load">Load</span></button>
+      <div class="pbar" id="poles-progress" hidden>
+        <div class="pbar-label"><span id="poles-progress-text"></span><b id="poles-progress-pct"></b></div>
+        <div class="pbar-track"><div class="pbar-fill" id="poles-progress-fill"></div></div>
+      </div>
+    </div>
+
+    <div class="sec" id="poles-s2" style="display:none">
+      <p class="muted" data-i18n="poles.s2_hint">Click a cable on the map to drop it. Dropped cables are grey.</p>
+      <label class="f" data-i18n="poles.filter">Remove cables whose name starts with</label>
+      <div class="actions">
+        <input type="text" id="poles-filter" placeholder="mit">
+        <button class="btn sm" id="poles-filter-go"><span data-i18n="poles.remove_match">Remove matches</span></button>
+      </div>
+      <div class="actions">
+        <button class="btn sm" id="poles-undo"><i data-icon="undo-2"></i><span data-i18n="poles.undo">Undo</span></button>
+        <button class="btn sm" id="poles-s2-back"><span data-i18n="poles.back">Back</span></button>
+        <button class="btn block" id="poles-align"><i data-icon="sparkles"></i><span data-i18n="poles.align">Align to streets</span></button>
+      </div>
+    </div>
+
+    <div class="sec" id="poles-s3" style="display:none">
+      <p class="muted" data-i18n="poles.s3_hint">Orange cables follow the streets. Check them against the grey originals.</p>
+      <div class="actions">
+        <button class="btn sm" id="poles-fix"><i data-icon="crosshair"></i><span data-i18n="poles.fix">Fix</span></button>
+        <button class="btn sm" id="poles-center"><span data-i18n="poles.center">Center</span></button>
+        <button class="btn sm" id="poles-s3-back"><span data-i18n="poles.back">Back</span></button>
+      </div>
+      <button class="btn block" id="poles-ok" style="margin-top:12px"><i data-icon="check"></i><span data-i18n="poles.ok">Looks right</span></button>
+    </div>
+
+    <div class="sec" id="poles-s4" style="display:none">
+      <p class="muted" data-i18n="poles.s4_hint">Green poles carry a wire, red poles do not. Click a pole to flip it.</p>
+      <label class="f" data-i18n="poles.tolerance">Tolerance (m)</label>
+      <input type="number" id="poles-tol" value="19" min="1" step="1">
+      <label class="f" data-i18n="poles.pairing">Pairing distance (m), empty for automatic</label>
+      <input type="number" id="poles-pair" min="0" step="0.5" placeholder="auto">
+      <div class="actions">
+        <button class="btn sm" id="poles-s4-back"><span data-i18n="poles.back">Back</span></button>
+        <button class="btn block" id="poles-link"><i data-icon="route"></i><span data-i18n="poles.run">Link poles</span></button>
+      </div>
+      <button class="btn block" id="poles-confirm" style="margin-top:8px"><i data-icon="check"></i><span data-i18n="poles.confirm">Confirm</span></button>
+    </div>
+
+    <div class="sec" id="poles-s5" style="display:none">
+      <p class="muted" data-i18n="poles.s5_hint">Check the poles against the cables. Click a pole to flip it before exporting.</p>
+      <div class="actions">
+        <button class="btn sm" id="poles-s5-back"><span data-i18n="poles.back">Back</span></button>
+        <button class="btn block" id="poles-export"><i data-icon="download"></i><span data-i18n="poles.export">Export KMZ</span></button>
+      </div>
+      <div class="result" id="poles-res"></div>
     </div>
   </div>
   <button class="panel-toggle glass" data-i18n-title="common.toggle_panel" title="Show or hide the panel"><i data-icon="chevron-left"></i></button>
@@ -720,7 +853,7 @@ html.settings-open .drawer{transform:none;visibility:visible}
       <div class="set-row"><div class="lbl"><span data-i18n="set.lang">Language</span></div><select id="set-lang"><option value="system" data-i18n="set.system">System</option><option value="en">English</option><option value="pt">Português (Brasil)</option></select></div>
       <div class="set-row"><div class="lbl"><span data-i18n="set.theme">Theme</span></div><div class="seg" id="set-theme" role="radiogroup"><button type="button" data-v="light"><i data-icon="sun"></i><span data-i18n="set.light">Light</span></button><button type="button" data-v="dark"><i data-icon="moon"></i><span data-i18n="set.dark">Dark</span></button><button type="button" data-v="system"><i data-icon="monitor"></i><span data-i18n="set.system">System</span></button></div></div>
       <div class="set-row"><div class="lbl"><span data-i18n="set.density">Density</span></div><div class="seg" id="set-density" role="radiogroup"><button type="button" data-v="comfortable"><span data-i18n="set.comfortable">Comfortable</span></button><button type="button" data-v="compact"><span data-i18n="set.compact">Compact</span></button></div></div>
-      <div class="set-row"><div class="lbl"><span data-i18n="set.glass">Transparency</span><small data-i18n="set.glass_hint">Frosted-glass panels over the map. Turn off on slow computers.</small></div><label class="switch"><input type="checkbox" id="set-glass"><i></i></label></div>
+      <div class="set-row"><div class="lbl"><span data-i18n="set.glass">Transparency</span><small data-i18n="set.glass_hint">See-through panels over the map.</small></div><label class="switch"><input type="checkbox" id="set-glass"><i></i></label></div>
     </div></section>
     <section class="set-sec"><div class="sec-title" data-i18n="set.map">Map</div><div class="set-group">
       <div class="set-row"><div class="lbl"><span data-i18n="set.basemap">Default base map</span></div><select id="set-basemap"><option value="satellite" data-i18n="viewer.satellite">Satellite</option><option value="map" data-i18n="viewer.map">Map</option><option value="light" data-i18n="viewer.light">Light</option><option value="terrain" data-i18n="viewer.terrain">Terrain</option></select></div>
@@ -738,6 +871,16 @@ html.settings-open .drawer{transform:none;visibility:visible}
       <div class="set-row"><div class="lbl"><span data-i18n="set.recent">Remember recent locations</span><small data-i18n="set.recent_hint">Helps place drawings without coordinates. Kept on this computer only.</small></div><label class="switch"><input type="checkbox" id="set-recent"><i></i></label></div>
       <div class="set-row"><div class="lbl"><span data-i18n="set.saved">Saved locations</span><small id="set-saved-n"></small></div><button class="btn sec sm" id="set-clear"><i data-icon="trash-2"></i><span data-i18n="set.clear">Clear</span></button></div>
       <div class="set-row"><div class="lbl"><span data-i18n="set.reset">Reset settings</span><small data-i18n="set.reset_hint">Back to the defaults.</small></div><button class="btn sec sm danger" id="set-reset"><i data-icon="rotate-ccw"></i><span data-i18n="set.reset_btn">Reset</span></button></div>
+    </div></section>
+    <section class="set-sec"><div class="sec-title" data-i18n="set.keys">Keyboard shortcuts</div><div class="set-group keys">
+      <div><span data-i18n="key.open">Open a file</span><kbd>Ctrl O</kbd></div>
+      <div><span data-i18n="key.save">Save the result</span><kbd>Ctrl S</kbd></div>
+      <div><span data-i18n="key.search">Search on the map</span><kbd>Ctrl F</kbd></div>
+      <div><span data-i18n="key.fit">Zoom to data</span><kbd>F</kbd></div>
+      <div><span data-i18n="key.measure">Measure</span><kbd>M</kbd></div>
+      <div><span data-i18n="key.undo">Undo an adjustment</span><kbd>Ctrl Z</kbd></div>
+      <div><span data-i18n="key.tools">Switch tool</span><kbd>Ctrl 1–5</kbd></div>
+      <div><span data-i18n="key.menu">Copy coordinates</span><kbd data-i18n="key.right_click">Right click</kbd></div>
     </div></section>
     <section class="set-sec"><div class="sec-title" data-i18n="set.about">About</div>
     <div class="about">

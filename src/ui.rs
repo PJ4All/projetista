@@ -187,6 +187,15 @@ pub fn start(port: u16, open_browser: bool) -> Result<()> {
     Ok(())
 }
 
+/// Routes that do not use the session, so the page can ask them while a long request holds it:
+/// the progress of a search for poles. `None` for every other route.
+pub fn unlocked(route: &str) -> Option<Value> {
+    (route == "poles/progress").then(|| {
+        let p = crate::bdgd::progress();
+        json!({"stage": p.stage, "done": p.done, "total": p.total})
+    })
+}
+
 /// Answers one HTTP request, then closes the connection. Returns true when
 /// the page asked to quit.
 fn serve(stream: TcpStream, port: u16, session: &Mutex<Session>) -> bool {
@@ -238,12 +247,15 @@ fn serve(stream: TcpStream, port: u16, session: &Mutex<Session>) -> bool {
                     .map_err(|e| e.to_string())
             });
         let r = match parsed {
-            Ok(v) => {
-                let mut s = session.lock().unwrap_or_else(|e| e.into_inner());
-                let r = s.call(route, v);
-                quit = s.quit_requested();
-                r
-            }
+            Ok(v) => match unlocked(route) {
+                Some(out) => Ok(out),
+                None => {
+                    let mut s = session.lock().unwrap_or_else(|e| e.into_inner());
+                    let r = s.call(route, v);
+                    quit = s.quit_requested();
+                    r
+                }
+            },
             Err(e) => Err(ApiError {
                 error: e,
                 code: None,
@@ -387,6 +399,32 @@ fn upload(v: &Value, k: &str) -> Result<Upload> {
     .context("invalid upload")
 }
 
+/// The box around some lines, as `[west, south, east, north]`.
+fn bounds(lines: &[Vec<(f64, f64)>]) -> [f64; 4] {
+    let mut bounds = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for &(lon, lat) in lines.iter().flatten() {
+        bounds[0] = bounds[0].min(lon);
+        bounds[1] = bounds[1].min(lat);
+        bounds[2] = bounds[2].max(lon);
+        bounds[3] = bounds[3].max(lat);
+    }
+    bounds
+}
+
+fn json_poles(v: &Value) -> Vec<crate::poles::Pole> {
+    v["poles"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|item| crate::poles::Pole {
+            id: item["id"].as_str().unwrap_or_default().to_string(),
+            lon: item["lon"].as_f64().unwrap_or_default(),
+            lat: item["lat"].as_f64().unwrap_or_default(),
+        })
+        .collect()
+}
+
 fn download(name: &str, bytes: &[u8]) -> Value {
     json!({"name": name, "b64": B64.encode(bytes), "size": bytes.len()})
 }
@@ -414,6 +452,7 @@ fn cad_result(st: &mut State, u: &Upload, v: &Value, t: &Transform) -> Result<Va
     let mut d = st.drawing(u)?;
     let (layers, skip) = layers_and_texts(v);
     ops::filter(&mut d, &layers, skip);
+    let far = ops::drop_far(&mut d, !v["skip_far"].as_bool().unwrap_or(false));
     let doc = ops::cad_to_doc(&d, t, &u.stem());
     let c = georef::center(
         &d.entities
@@ -426,6 +465,7 @@ fn cad_result(st: &mut State, u: &Upload, v: &Value, t: &Transform) -> Result<Va
         "geojson": kmz::to_geojson(&doc),
         "groups": kmz::group_summary(&doc),
         "transform": t,
+        "far": far,
         "center": [lat, lon],
         "center_m": t.to_metres(c),
         "file": download(&format!("{}.kmz", u.stem()), &kml::kmz_bytes(&kmz::to_kml(&doc, 8, None), &[])?),
@@ -434,9 +474,7 @@ fn cad_result(st: &mut State, u: &Upload, v: &Value, t: &Transform) -> Result<Va
 
 fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
     match route {
-        "status" => {
-            Ok(json!({"version": env!("CARGO_PKG_VERSION"), "dwg_converter": cad::converter()}))
-        }
+        "status" => Ok(json!({"version": env!("CARGO_PKG_VERSION")})),
         "quit" => {
             st.quit = true;
             Ok(json!({"ok": true}))
@@ -538,6 +576,97 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
                 "file": download(&format!("{}_mapped.kmz", u.stem()), &kml::kmz_bytes(&kmz::to_kml(&out, 8, None), &[])?),
             }))
         }
+        "poles/load" => {
+            let cable_upload = upload(&v, "cables")?;
+            let cable_doc = kmz::parse(&kml::read_text(&st.save(&cable_upload)?)?, &cable_upload.stem())?;
+            let mut names: Vec<String> = Vec::new();
+            let mut lines: Vec<Vec<(f64, f64)>> = Vec::new();
+            for placemark in &cable_doc.placemarks {
+                if let crate::kmz::Geom::Line(points) = &placemark.geom {
+                    names.push(placemark.name.clone());
+                    lines.push(points.clone());
+                }
+            }
+            if lines.is_empty() {
+                bail!("NO_CABLES: the cables file has no lines");
+            }
+            // The poles come from the BDGD of the distributor that serves these cables.
+            let poles = crate::bdgd::poles_in_area(bounds(&lines), &crate::bdgd::cache_dir())?;
+            if poles.is_empty() {
+                bail!("NO_POLES: the BDGD has no poles along these cables");
+            }
+            let pole_json: Vec<Value> = poles
+                .iter()
+                .map(|pole| json!({"id": pole.id, "lon": pole.lon, "lat": pole.lat}))
+                .collect();
+            Ok(json!({"lines": lines, "names": names, "poles": pole_json}))
+        }
+        "poles/snap" => {
+            let mut lines: Vec<Vec<(f64, f64)>> = serde_json::from_value(v["lines"].clone())
+                .context("NO_CABLES: send the cable lines first")?;
+            if lines.is_empty() {
+                bail!("NO_CABLES: the cables file has no lines");
+            }
+            let zone = v["zone"].as_u64().unwrap_or(23) as u8;
+            let offset_m = v["offset_m"].as_f64();
+            let margin = 0.002;
+            let all_points: Vec<(f64, f64)> = lines.iter().flatten().copied().collect();
+            let south = all_points.iter().map(|point| point.1).fold(f64::INFINITY, f64::min) - margin;
+            let north = all_points.iter().map(|point| point.1).fold(f64::NEG_INFINITY, f64::max) + margin;
+            let west = all_points.iter().map(|point| point.0).fold(f64::INFINITY, f64::min) - margin;
+            let east = all_points.iter().map(|point| point.0).fold(f64::NEG_INFINITY, f64::max) + margin;
+            let cache_dir = std::env::temp_dir().join("projetista");
+            std::fs::create_dir_all(&cache_dir)?;
+            let cache_path = cache_dir.join(format!("streets_{south}_{west}_{north}_{east}.json"));
+            let streets = crate::osm::fetch_streets(south, west, north, east, &cache_path)
+                .map_err(|error| anyhow::anyhow!("OSM_UNAVAILABLE: {error}"))?;
+            if streets.is_empty() {
+                bail!("NO_STREETS: no OpenStreetMap streets in this area");
+            }
+            for line in lines.iter_mut() {
+                *line = crate::snap::snap_cable(line, &streets, zone, true, offset_m);
+            }
+            Ok(json!({"lines": lines, "streets": streets.len()}))
+        }
+        "poles/link" => {
+            let lines: Vec<Vec<(f64, f64)>> = serde_json::from_value(v["lines"].clone())
+                .context("NO_CABLES: send the cable lines first")?;
+            let poles = json_poles(&v);
+            let zone = v["zone"].as_u64().unwrap_or(23) as u8;
+            let tolerance_m = v["tolerance_m"].as_f64().unwrap_or(crate::poles::TOLERANCE_M);
+            // Default: half of the span measured along the cables, so legitimate neighbours are not dropped.
+            let pairing_m = v["pairing_m"].as_f64().unwrap_or_else(|| {
+                crate::poles::cable_span_m(&poles, &lines, zone, true, tolerance_m).map_or(0.0, |span| span / 2.0)
+            });
+            let verdicts = crate::poles::pair(&poles, &lines, zone, true, tolerance_m, pairing_m);
+            let used = verdicts.iter().filter(|verdict| verdict.used).count();
+            let verdict_json: Vec<Value> = verdicts
+                .iter()
+                .map(|verdict| json!({"id": verdict.id, "used": verdict.used, "cable_distance_m": verdict.cable_distance_m}))
+                .collect();
+            Ok(json!({
+                "verdicts": verdict_json,
+                "pairing_m": pairing_m,
+                "used": used,
+                "unused": verdicts.len() - used,
+            }))
+        }
+        "poles/export" => {
+            let poles = json_poles(&v);
+            let verdicts: Vec<crate::poles::Verdict> = v["verdicts"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|item| crate::poles::Verdict {
+                    id: item["id"].as_str().unwrap_or_default().to_string(),
+                    used: item["used"].as_bool().unwrap_or(false),
+                    cable_distance_m: item["cable_distance_m"].as_f64(),
+                })
+                .collect();
+            let bytes = crate::pole_kmz::pole_kmz_bytes(&verdicts, &poles)?;
+            Ok(json!({"file": download("postes.kmz", &bytes)}))
+        }
         "slides/info" => {
             let u = upload(&v, "template")?;
             let (m, n) = pptx::placeholders(&st.save(&u)?)?;
@@ -636,8 +765,7 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
             let scale = v["scale"]
                 .as_f64()
                 .filter(|x| *x > 0.0)
-                .or(d.unit_metres)
-                .unwrap_or(1.0);
+                .unwrap_or_else(|| ops::unit_metres(&d));
             let rows = ops::takeoff(&d, scale);
             Ok(
                 json!({"rows": rows, "file": download(&format!("{}_takeoff.csv", u.stem()), ops::takeoff_csv(&rows).as_bytes())}),
@@ -747,6 +875,16 @@ mod tests {
         server.join().unwrap();
         let (head, body) = out.split_once("\r\n\r\n").unwrap();
         (head.lines().next().unwrap().to_string(), body.to_string())
+    }
+
+    #[test]
+    fn progress_is_answered_without_the_session() {
+        // Only the progress route skips the session; every other route waits for it.
+        let out = unlocked("poles/progress").expect("progress is unlocked");
+        assert_eq!(out["stage"], "");
+        assert_eq!(out["total"], 0);
+        assert!(unlocked("poles/load").is_none());
+        assert!(unlocked("poles/snap").is_none());
     }
 
     #[test]

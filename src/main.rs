@@ -366,7 +366,7 @@ fn run(cmd: Cmd) -> Result<()> {
             output,
         } => {
             let d = cad::open(&file)?;
-            let rows = ops::takeoff(&d, scale.or(d.unit_metres).unwrap_or(1.0));
+            let rows = ops::takeoff(&d, scale.unwrap_or_else(|| ops::unit_metres(&d)));
             let csv = ops::takeoff_csv(&rows);
             match output {
                 Some(o) => {

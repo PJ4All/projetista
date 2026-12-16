@@ -32,7 +32,7 @@ function check(cond, msg) {
   const shot = async name => { if (SHOTS) { fs.mkdirSync(SHOTS, {recursive: true}); await page.evaluate(() => document.querySelector('#toast').classList.remove('show')); await page.waitForTimeout(300); await page.screenshot({path: path.join(SHOTS, name + '.png')}); } };
   const upload = async (zone, file) => {
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#' + zone)]);
-    await chooser.setFiles(path.join(EX, file));
+    await chooser.setFiles(path.resolve(EX, file));
   };
   const navText = t => page.textContent(`nav [data-t=${t}] span`).then(x => x.trim());
   const html = () => page.evaluate(() => ({theme: document.documentElement.dataset.theme, cls: document.documentElement.className}));
@@ -109,6 +109,73 @@ function check(cond, msg) {
   check((await html()).cls.includes('no-glass'), 'transparency can be turned off');
   await setting(() => page.click('#set-glass'));
 
+  // ---- layers panel: only one, none, all
+  const shown = () => page.$$eval('#cad-map .lb-body input', e => e.filter(x => x.checked).length);
+  const total = await shown();
+  await page.hover('#cad-map .lb-body label');
+  await page.click('#cad-map .lb-body label .only');
+  check(await shown() === 1 && await page.evaluate(() => [...cadView.layers.values()].filter(l => cadView.map.hasLayer(l)).length) === 1, 'one layer shown alone');
+  await page.click('#cad-map .lb-none');
+  check(await shown() === 0, 'all layers hidden');
+  await page.click('#cad-map .lb-all');
+  check(await shown() === total && total > 1, 'all layers shown again');
+
+  // ---- search, measure, copy coordinates
+  await page.keyboard.press('Control+f');
+  const name = await page.evaluate(() => cadView.data.features.find(f => /\d/.test(f.properties._name)).properties._name);
+  await page.keyboard.type(name);
+  await page.waitForSelector('#cad-map .map-search [data-i]');
+  await page.keyboard.press('Enter');
+  check((await page.textContent('#cad-map .leaflet-popup .attr-h b')) === name, 'object found by name: ' + name);
+  await page.fill('#cad-map .map-search input', '-23.55, -46.63');
+  await page.waitForFunction(() => /-23\.55/.test(document.querySelector('#cad-map .map-search .ac-list').textContent));
+  await page.keyboard.press('Enter');
+  check(await page.evaluate(() => cadView.map.getCenter().distanceTo([-23.55, -46.63])) < 5, 'search goes to a coordinate');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('m');
+  const mid = [box.x + box.width * .6, box.y + box.height * .5];
+  await page.mouse.click(...mid);
+  await page.mouse.click(mid[0] + 100, mid[1]);
+  await page.mouse.dblclick(mid[0] + 100, mid[1] + 100);
+  const measured = await page.textContent('#cad-map .map-hint');
+  const expected = await page.evaluate(() => { const m = cadView.map, c = m.getSize().divideBy(2); return 200 * m.distance(m.containerPointToLatLng(c), m.containerPointToLatLng(c.add([100, 0]))) / 100; });
+  const got = parseFloat(measured.replace(/^\D+/, ''));
+  check(Math.abs(got / expected - 1) < .01 && /Area/.test(measured), `measured ${measured} (expected about ${expected.toFixed(1)} m)`);
+  await page.keyboard.press('Escape');
+  check(!await page.evaluate(() => !!cadView.measuring), 'Esc leaves the measuring tool');
+  await page.mouse.click(mid[0], mid[1], {button: 'right'});
+  check(/UTM[\s\S]*23S/.test(await page.textContent('#cad-map .spot')), 'right click offers the coordinates');
+  await page.click('#cad-map .spot button');
+  await page.waitForFunction(() => /Copied: -23\./.test(document.querySelector('#toast').textContent), null, {timeout: 5000});
+  check(true, 'coordinates copied');
+
+  // ---- zoomed in where the satellite has no photo: the farther one, enlarged
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  await page.route(/World_Imagery/, r => +r.request().url().split('/tile/')[1].split('/')[0] > 17 ? r.fulfill({status: 404}) : r.fulfill({contentType: 'image/png', body: png}));
+  await page.evaluate(() => cadView.map.setView([-12.5, -55.7], 19, {animate: false}));
+  await page.waitForFunction(() => { const i = [...document.querySelectorAll('#cad-map .leaflet-tile-pane .leaflet-layer:first-child .tile img')]; return i.length > 5 && i.every(x => x.style.width === '400%'); });
+  check(await page.$$eval('#cad-map .leaflet-layer:first-child .tile:empty', e => e.length) === 0, 'missing tiles replaced by the farther zoom');
+  await page.unroute(/World_Imagery/);
+  // ---- a big zoom in while the new names never arrive: the old ones are not left as giant letters
+  await page.evaluate(() => cadView.map.setView([-16.7127, -49.27], 13, {animate: false}));
+  await page.route(/World_Transportation/, r => r.fulfill({contentType: 'image/png', body: png}));
+  await page.evaluate(() => { cadView.map.setView([-16.7127, -49.27], 14, {animate: false}); });
+  await page.waitForFunction(() => Object.values(cadView.base[1]._tiles).some(x => x.active && x.coords.z === 14));
+  await page.unroute(/World_Transportation/);
+  await page.route(/World_Transportation/, () => {});
+  await page.evaluate(() => cadView.map.setZoom(17));
+  const giant = () => page.evaluate(() => Object.values(cadView.base[1]._levels).filter(l => l.zoom < 16 && l.el.children.length && l.el.style.display !== 'none').length);
+  check(await giant() === 0, 'old names hidden as soon as a big zoom starts');
+  await page.waitForTimeout(700);
+  check(await page.evaluate(() => cadView.map.getZoom()) === 17 && await giant() === 0, 'old names stay away while the new ones load');
+  await page.unroute(/World_Transportation/);
+  // ---- back to a zoom whose sharper photos were cancelled: they load after all
+  await page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)); for (const z of [18, 17, 18]) { cadView.map.setZoom(z); await w(320); } });
+  await page.waitForFunction(() => { const i = Object.values(cadView.base[0]._tiles).filter(x => x.current).map(x => x.el.firstChild); return i.length > 5 && i.every(x => x && x.style.width === '100%'); }, null, {timeout: 20000});
+  check(true, 'sharper photos load after going back to a zoom');
+  await page.evaluate(() => cadView.fit());
+  await page.waitForTimeout(300);
+
   // ---- adjust: nudge east 10 m twice, rotate 5°, then apply
   await page.click('#cad-adjust-btn');
   check(await page.isVisible('#cad-adjust'), 'adjust panel opens');
@@ -118,6 +185,25 @@ function check(cond, msg) {
   await page.fill('#adj-rot-n', '5');
   await page.dispatchEvent('#adj-rot-n', 'input');
   check(/20\.00 m east/.test(await page.textContent('#adj-shift')), 'nudges accumulate (20 m east)');
+  await page.waitForTimeout(300);
+  await page.click('[data-nudge="0,1"]');
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Control+z');
+  check(/20\.00 m east, 0\.00 m north/.test(await page.textContent('#adj-shift')), 'Ctrl+Z undoes the last move');
+  // dragging moves the picture first and redraws when it stops: both must agree
+  const first = () => page.evaluate(() => { const c = cadView.data.features[0].geometry.coordinates.flat(3); return [c[0], c[1]]; });
+  const before = await first();
+  await page.mouse.move(...mid); await page.mouse.down(); await page.mouse.move(mid[0] + 40, mid[1], {steps: 4});
+  // Either still the moved picture, or already redrawn 40 px to the right.
+  await page.waitForFunction(lon => {
+    const m = cadView.map, px = new DOMMatrix(getComputedStyle(cadView.pane).transform).e;
+    const now = cadView.data.features[0].geometry.coordinates.flat(3)[0];
+    return Math.abs(px + m.project([0, now]).x - m.project([0, lon]).x - 40) < 1.5;
+  }, before[0], {timeout: 3000});
+  check(true, 'dragging moves the drawing with the pointer');
+  await page.mouse.up(); await page.waitForTimeout(400);
+  check((await first())[0] > before[0] && await page.evaluate(() => cadView.pane.style.transform) === '', 'and it is drawn there when the hand stops');
+  await page.keyboard.press('Control+z');
   await page.waitForTimeout(500);
   await shot('cad-adjust');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#adj-apply')]);
@@ -141,6 +227,11 @@ function check(cond, msg) {
   await page.waitForSelector('#cad-status .status.ok', {timeout: 20000});
   check(await saved() === 0, 'nothing remembered while recent locations are off');
   await setting(() => page.click('#set-recent'));
+
+  // ---- DWG, with no converter installed
+  await upload('cad-drop', '../tests/dwg/r2010.dwg');
+  await page.waitForFunction(() => /Symbol_Work/.test(document.querySelector('#cad-map .legend-box').textContent), null, {timeout: 20000});
+  check(await page.$$eval('#cad-layers .chip', e => e.length) === 5, 'DWG opened natively');
 
   // ---- KMZ editor
   await page.click('nav [data-t=edit]');

@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Decides which poles the cables really hang from.
+//!
+//! A pole is a candidate when a cable passes within the tolerance. Candidates
+//! are taken from the closest to the cable, and a candidate is "without wire"
+//! when an accepted pole already stands within the pairing distance of it, so
+//! that a pole across the road does not count as used.
+
+use crate::geo::{self, GRS80};
+use rstar::{PointDistance, RTree, primitives::GeomWithData, primitives::Line};
+
+/// Default distance from a pole to the closest cable, in metres.
+pub const TOLERANCE_M: f64 = 19.0;
+
+/// Two poles of one cable this close along it are competing for the same wire. Poles on one side
+/// of a street are usually 25 m or more apart, and those across the street stand about a road
+/// width farther from the cable.
+pub const SAME_SPOT_M: f64 = 12.0;
+/// A pole this much farther from the cable than an accepted pole at the same spot is on the other
+/// side of the street, so it is not used.
+pub const SIDE_MARGIN_M: f64 = 4.0;
+
+/// A pole in degrees (`lon`, `lat`), with its ID from the `name` tag.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pole {
+    pub id: String,
+    pub lon: f64,
+    pub lat: f64,
+}
+
+/// Result for one pole: `used` is true when a cable hangs from it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Verdict {
+    pub id: String,
+    pub used: bool,
+    /// Distance to the closest cable, when it is within the tolerance.
+    pub cable_distance_m: Option<f64>,
+}
+
+/// Pairs poles with cables. `cables` are lines in degrees (`lon`, `lat`),
+/// projected to UTM `zone` (`south` for the southern hemisphere) to measure
+/// in metres. SIRGAS 2000 / UTM 23S (EPSG:31983) is `zone = 23, south = true`.
+pub fn pair(
+    poles: &[Pole],
+    cables: &[Vec<(f64, f64)>],
+    zone: u8,
+    south: bool,
+    tolerance_m: f64,
+    pairing_m: f64,
+) -> Vec<Verdict> {
+    let project = |lon: f64, lat: f64| geo::geo_to_utm_el(lat, lon, zone, south, GRS80);
+    let pole_points: Vec<[f64; 2]> = poles
+        .iter()
+        .map(|pole| {
+            let (east, north) = project(pole.lon, pole.lat);
+            [east, north]
+        })
+        .collect();
+
+    // Each segment knows its cable, how far along the cable it starts and its length, so a pole
+    // can be placed along its cable.
+    let mut segments: Vec<GeomWithData<Line<[f64; 2]>, Segment>> = Vec::new();
+    for (cable, pts) in cables.iter().enumerate() {
+        let mut along = 0.0;
+        let projected: Vec<[f64; 2]> = pts
+            .iter()
+            .map(|&(lon, lat)| {
+                let (east, north) = project(lon, lat);
+                [east, north]
+            })
+            .collect();
+        for pair in projected.windows(2) {
+            let length = ((pair[1][0] - pair[0][0]).powi(2) + (pair[1][1] - pair[0][1]).powi(2)).sqrt();
+            segments.push(GeomWithData::new(
+                Line::new(pair[0], pair[1]),
+                Segment { cable, start: along, length },
+            ));
+            along += length;
+        }
+    }
+    let cable_tree = RTree::bulk_load(segments);
+
+    // Candidates: poles within the tolerance, closest to the cable first. Each one knows the
+    // cable and the place along it that it stands at.
+    let mut candidates: Vec<(f64, usize, usize, f64)> = pole_points
+        .iter()
+        .enumerate()
+        .filter_map(|(index, point)| {
+            let nearest = cable_tree.nearest_neighbor(*point)?;
+            let distance = nearest.geom().distance_2(point).sqrt();
+            let along = nearest.data.start + nearest.data.length * fraction_along(nearest.geom(), point);
+            (distance <= tolerance_m).then_some((distance, index, nearest.data.cable, along))
+        })
+        .collect();
+    candidates.sort_by(|first, second| first.0.total_cmp(&second.0).then(first.1.cmp(&second.1)));
+
+    let mut accepted: RTree<GeomWithData<[f64; 2], usize>> = RTree::new();
+    let mut verdicts: Vec<Verdict> = poles
+        .iter()
+        .map(|pole| Verdict {
+            id: pole.id.clone(),
+            used: false,
+            cable_distance_m: None,
+        })
+        .collect();
+
+    // Accepted poles, by cable: their place along it and their distance from it.
+    let mut taken: std::collections::HashMap<usize, Vec<(f64, f64)>> = std::collections::HashMap::new();
+    for (distance, index, cable, along) in candidates {
+        let point = pole_points[index];
+        verdicts[index].cable_distance_m = Some(distance);
+        let near_other = accepted
+            .nearest_neighbor(point)
+            .is_some_and(|other| other.geom().distance_2(&point) < pairing_m * pairing_m);
+        let other_side = taken.get(&cable).is_some_and(|accepted_here| {
+            accepted_here.iter().any(|&(place, near)| {
+                (place - along).abs() < SAME_SPOT_M && distance - near > SIDE_MARGIN_M
+            })
+        });
+        if !near_other && !other_side {
+            verdicts[index].used = true;
+            accepted.insert(GeomWithData::new(point, index));
+            taken.entry(cable).or_default().push((along, distance));
+        }
+    }
+    verdicts
+}
+
+/// Where a segment is laid on: which cable, how far along that cable its start is, and its length.
+#[derive(Debug, Clone, Copy)]
+struct Segment {
+    cable: usize,
+    start: f64,
+    length: f64,
+}
+
+/// How far along the segment the point nearest to `point` lies, from 0 (start) to 1 (end).
+fn fraction_along(segment: &Line<[f64; 2]>, point: &[f64; 2]) -> f64 {
+    let [ax, ay] = segment.from;
+    let [bx, by] = segment.to;
+    let (dx, dy) = (bx - ax, by - ay);
+    let length_sq = dx * dx + dy * dy;
+    if length_sq == 0.0 {
+        return 0.0;
+    }
+    (((point[0] - ax) * dx + (point[1] - ay) * dy) / length_sq).clamp(0.0, 1.0)
+}
+
+/// Typical distance between consecutive poles along the cables, in metres.
+///
+/// Each pole snaps to its nearest cable segment and is placed at its distance
+/// along that cable. Gaps under 2 m are dropped (poles across the road share
+/// one along position). Returns the median of the remaining gaps.
+pub fn cable_span_m(
+    poles: &[Pole],
+    cables: &[Vec<(f64, f64)>],
+    zone: u8,
+    south: bool,
+    tolerance_m: f64,
+) -> Option<f64> {
+    let project = |lon: f64, lat: f64| geo::geo_to_utm_el(lat, lon, zone, south, GRS80);
+
+    // Each segment remembers its cable, the cumulative length at its start and its own length.
+    let mut segments: Vec<GeomWithData<Line<[f64; 2]>, (usize, f64, f64)>> = Vec::new();
+    for (cable, pts) in cables.iter().enumerate() {
+        let projected: Vec<[f64; 2]> = pts
+            .iter()
+            .map(|&(lon, lat)| {
+                let (east, north) = project(lon, lat);
+                [east, north]
+            })
+            .collect();
+        let mut along = 0.0;
+        for window in projected.windows(2) {
+            let (from, to) = (window[0], window[1]);
+            let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+            segments.push(GeomWithData::new(Line::new(from, to), (cable, along, length)));
+            along += length;
+        }
+    }
+    let cable_tree = RTree::bulk_load(segments);
+
+    let mut positions: Vec<Vec<f64>> = vec![Vec::new(); cables.len()];
+    for pole in poles {
+        let (east, north) = project(pole.lon, pole.lat);
+        let point = [east, north];
+        let Some(nearest) = cable_tree.nearest_neighbor(point) else {
+            continue;
+        };
+        if nearest.geom().distance_2(&point).sqrt() > tolerance_m {
+            continue;
+        }
+        let (cable, start, length) = nearest.data;
+        let from = nearest.geom().from;
+        let to = nearest.geom().to;
+        let (dir_east, dir_north) = (to[0] - from[0], to[1] - from[1]);
+        let length_sq = dir_east * dir_east + dir_north * dir_north;
+        let t = if length_sq == 0.0 {
+            0.0
+        } else {
+            (((east - from[0]) * dir_east + (north - from[1]) * dir_north) / length_sq).clamp(0.0, 1.0)
+        };
+        positions[cable].push(start + t * length);
+    }
+
+    let mut gaps: Vec<f64> = Vec::new();
+    for mut cable_positions in positions {
+        cable_positions.sort_by(f64::total_cmp);
+        gaps.extend(
+            cable_positions
+                .windows(2)
+                .map(|pair| pair[1] - pair[0])
+                .filter(|gap| *gap >= 2.0),
+        );
+    }
+    if gaps.is_empty() {
+        return None;
+    }
+    gaps.sort_by(f64::total_cmp);
+    let mid = gaps.len() / 2;
+    Some(if gaps.len() % 2 == 0 {
+        (gaps[mid - 1] + gaps[mid]) / 2.0
+    } else {
+        gaps[mid]
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ZONE: u8 = 23;
+
+    /// UTM (east, north) metres in the test zone, as KML `(lon, lat)`.
+    fn lonlat(east: f64, north: f64) -> (f64, f64) {
+        let (lat, lon) = geo::utm_to_geo_el(east, north, ZONE, true, GRS80);
+        (lon, lat)
+    }
+
+    fn pole(id: &str, east: f64, north: f64) -> Pole {
+        let (lon, lat) = lonlat(east, north);
+        Pole { id: id.into(), lon, lat }
+    }
+
+    /// Straight cable from `east_a` to `east_b` at `north`, sampled every 10 m.
+    fn cable(east_a: f64, east_b: f64, north: f64) -> Vec<(f64, f64)> {
+        (0..=((east_b - east_a) / 10.0) as usize)
+            .map(|step| lonlat(east_a + step as f64 * 10.0, north))
+            .collect()
+    }
+
+    fn used_ids(verdicts: &[Verdict]) -> Vec<&str> {
+        verdicts.iter().filter(|verdict| verdict.used).map(|verdict| verdict.id.as_str()).collect()
+    }
+
+    #[test]
+    fn keeps_the_pole_on_the_cable_and_drops_the_one_across_the_road() {
+        let poles = [
+            pole("colado", 300_100.0, 7_000_003.0),
+            // 16 m from the cable (inside the tolerance) and 13 m from `colado`.
+            pole("distante", 300_100.0, 7_000_016.0),
+            // 40 m from the cable: outside the tolerance.
+            pole("fora", 300_100.0, 7_000_040.0),
+            // 40 m along the cable from `colado`: a legitimate next pole.
+            pole("proximo", 300_140.0, 7_000_002.0),
+        ];
+        let cables = [cable(300_000.0, 300_400.0, 7_000_000.0)];
+
+        let verdicts = pair(&poles, &cables, ZONE, true, TOLERANCE_M, 20.0);
+
+        assert_eq!(used_ids(&verdicts), vec!["colado", "proximo"]);
+        let distante = verdicts.iter().find(|v| v.id == "distante").unwrap();
+        assert!(!distante.used);
+        assert!((distante.cable_distance_m.unwrap() - 16.0).abs() < 0.5);
+        let fora = verdicts.iter().find(|v| v.id == "fora").unwrap();
+        assert_eq!(fora.cable_distance_m, None);
+    }
+
+    #[test]
+    fn tolerance_decides_candidates() {
+        let poles = [pole("perto", 300_100.0, 7_000_010.0)];
+        let cables = [cable(300_000.0, 300_400.0, 7_000_000.0)];
+
+        assert!(pair(&poles, &cables, ZONE, true, 19.0, 20.0)[0].used);
+        assert!(!pair(&poles, &cables, ZONE, true, 5.0, 20.0)[0].used);
+    }
+
+    #[test]
+    fn closest_pole_wins_even_when_listed_last() {
+        let poles = [
+            pole("longe", 300_100.0, 7_000_015.0),
+            pole("colado", 300_100.0, 7_000_002.0),
+        ];
+        let cables = [cable(300_000.0, 300_400.0, 7_000_000.0)];
+
+        let verdicts = pair(&poles, &cables, ZONE, true, TOLERANCE_M, 20.0);
+
+        assert_eq!(used_ids(&verdicts), vec!["colado"]);
+    }
+    #[test]
+    fn cable_span_ignores_poles_on_the_other_side_of_the_street() {
+        let mut poles = Vec::new();
+        for step in 1..=9 {
+            let east = 300_000.0 + step as f64 * 30.0;
+            poles.push(pole(&format!("norte{step}"), east, 7_000_003.0));
+            poles.push(pole(&format!("sul{step}"), east, 6_999_994.0));
+        }
+        let cables = [cable(300_000.0, 300_300.0, 7_000_000.0)];
+
+        let span = cable_span_m(&poles, &cables, ZONE, true, TOLERANCE_M).unwrap();
+
+        assert!((span - 30.0).abs() < 0.5, "span was {span}");
+    }
+
+    #[test]
+    fn cable_span_needs_two_poles_on_a_cable() {
+        let poles = [pole("solo", 300_100.0, 7_000_003.0)];
+        let cables = [cable(300_000.0, 300_300.0, 7_000_000.0)];
+
+        assert_eq!(cable_span_m(&poles, &cables, ZONE, true, TOLERANCE_M), None);
+    }
+
+    #[test]
+    fn a_pole_across_the_street_at_the_same_spot_is_not_used() {
+        // A cable along the north axis at east 0; a street 10 m wide with poles on both sides.
+        let east = 500_000.0;
+        let cable = vec![lonlat(east, 0.0), lonlat(east, 200.0)];
+        let poles = vec![
+            pole("near", east + 2.0, 100.0),
+            pole("across", east + 11.0, 101.0),
+            pole("far_along", east + 11.0, 150.0),
+        ];
+        let verdicts = pair(&poles, &[cable], ZONE, true, TOLERANCE_M, 0.0);
+        let used = |id: &str| verdicts.iter().find(|v| v.id == id).unwrap().used;
+        assert!(used("near"));
+        assert!(!used("across"), "the pole across the street is the same spot");
+        assert!(used("far_along"), "a pole 50 m along is another pole");
+    }
+}

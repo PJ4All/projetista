@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! CAD drawing reader.
 //!
-//! DXF (ASCII) is parsed directly. DWG is a closed format, so it is first
-//! converted to DXF with a converter installed on the machine: LibreDWG
-//! (`dwg2dxf`) or the free ODA File Converter.
+//! DXF (ASCII) is parsed here and DWG by [`crate::dwg`]. Only a DWG that the
+//! native reader cannot open is handed to a converter, if one is installed:
+//! LibreDWG (`dwg2dxf`) or the free ODA File Converter.
 
-use anyhow::{Context, Result, anyhow, bail};
-use std::collections::BTreeMap;
+use crate::curves::{self, Pt};
+use crate::dwg;
+use anyhow::{Context, Result, bail};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -31,9 +33,9 @@ pub struct Entity {
 }
 
 impl Entity {
-    fn new(cad_type: &str) -> Self {
+    pub(crate) fn new(cad_type: &str) -> Self {
         let kind = match cad_type {
-            "LINE" | "LWPOLYLINE" | "POLYLINE" | "ARC" | "SPLINE" => Kind::Line,
+            "LINE" | "LWPOLYLINE" | "POLYLINE" | "ARC" | "ELLIPSE" | "SPLINE" => Kind::Line,
             "CIRCLE" => Kind::Polygon,
             "TEXT" | "MTEXT" => Kind::Text,
             "INSERT" => Kind::Block,
@@ -47,6 +49,16 @@ impl Entity {
             text: None,
             block: None,
             attributes: BTreeMap::new(),
+        }
+    }
+
+    /// `side` is the z of the extrusion: below zero, the ellipse is mirrored.
+    pub(crate) fn set_ellipse(&mut self, c: Pt, axis: Pt, ratio: f64, a: (f64, f64), side: f64) {
+        let closed = ((a.1 - a.0).abs() - std::f64::consts::TAU).abs() < 1e-6;
+        let ratio = if side < 0.0 { -ratio } else { ratio };
+        self.pts = curves::ellipse(c, axis, ratio, a.0, a.1, closed);
+        if closed {
+            self.kind = Kind::Polygon;
         }
     }
 }
@@ -74,19 +86,6 @@ pub struct Drawing {
     pub unit_metres: Option<f64>,
 }
 
-const SUPPORTED: &[&str] = &[
-    "POINT",
-    "LINE",
-    "LWPOLYLINE",
-    "POLYLINE",
-    "CIRCLE",
-    "ARC",
-    "TEXT",
-    "MTEXT",
-    "INSERT",
-    "SPLINE",
-];
-
 /// Opens a .dxf or .dwg file.
 pub fn open(path: &Path) -> Result<Drawing> {
     let ext = path
@@ -94,15 +93,26 @@ pub fn open(path: &Path) -> Result<Drawing> {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_lowercase();
-    let dxf = match ext.as_str() {
-        "dxf" => path.to_path_buf(),
-        "dwg" => dwg_to_dxf(path)?,
-        _ => bail!(
+    if ext != "dxf" && ext != "dwg" {
+        bail!(
             "unsupported file type: {} (use .dwg or .dxf)",
             path.display()
-        ),
-    };
-    let bytes = std::fs::read(&dxf).with_context(|| format!("reading {}", dxf.display()))?;
+        );
+    }
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    if ext == "dxf" && !dwg::is_dwg(&bytes) {
+        return open_dxf(bytes);
+    }
+    // A damaged file must never take the whole program down.
+    let native = std::panic::catch_unwind(|| dwg::read(&bytes))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("DWG_INVALID: the DWG file is damaged")));
+    native.or_else(|e| {
+        let dxf = dwg_to_dxf(path).ok_or(e)?;
+        open_dxf(std::fs::read(&dxf).with_context(|| format!("reading {}", dxf.display()))?)
+    })
+}
+
+fn open_dxf(bytes: Vec<u8>) -> Result<Drawing> {
     if bytes.starts_with(b"AutoCAD Binary DXF") {
         bail!("binary DXF is not supported; save the drawing as ASCII DXF");
     }
@@ -112,14 +122,6 @@ pub fn open(path: &Path) -> Result<Drawing> {
         Err(e) => e.into_bytes().iter().map(|&b| b as char).collect(),
     };
     Ok(read_dxf(&text))
-}
-
-/// Path of an installed DWG converter, if any.
-pub fn converter() -> Option<String> {
-    if Command::new("dwg2dxf").arg("--version").output().is_ok() {
-        return Some("dwg2dxf (LibreDWG)".into());
-    }
-    oda_path()
 }
 
 fn oda_path() -> Option<String> {
@@ -144,10 +146,12 @@ fn oda_path() -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
-fn dwg_to_dxf(dwg: &Path) -> Result<PathBuf> {
+/// Converts with an installed converter: for the rare DWG that the native
+/// reader does not open.
+fn dwg_to_dxf(dwg: &Path) -> Option<PathBuf> {
     let tmp = std::env::temp_dir().join(format!("projetista-{}", std::process::id()));
-    std::fs::create_dir_all(&tmp)?;
-    let stem = dwg.file_stem().unwrap().to_string_lossy().to_string();
+    std::fs::create_dir_all(&tmp).ok()?;
+    let stem = dwg.file_stem()?.to_string_lossy().to_string();
     let out = tmp.join(format!("{stem}.dxf"));
 
     // 1) LibreDWG
@@ -160,7 +164,7 @@ fn dwg_to_dxf(dwg: &Path) -> Result<PathBuf> {
         && st.success()
         && out.exists()
     {
-        return Ok(out);
+        return Some(out);
     }
     // 2) ODA File Converter: <in_dir> <out_dir> <version> <type> <recurse> <audit> [filter]
     let oda = oda_path().unwrap_or_else(|| "ODAFileConverter".into());
@@ -168,7 +172,7 @@ fn dwg_to_dxf(dwg: &Path) -> Result<PathBuf> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let filter = dwg.file_name().unwrap().to_string_lossy().to_string();
+    let filter = dwg.file_name()?.to_string_lossy().to_string();
     if let Ok(st) = Command::new(&oda)
         .args([dir.as_os_str(), tmp.as_os_str()])
         .args(["ACAD2013", "DXF", "0", "1", &filter])
@@ -176,157 +180,245 @@ fn dwg_to_dxf(dwg: &Path) -> Result<PathBuf> {
         && st.success()
         && out.exists()
     {
-        return Ok(out);
+        return Some(out);
     }
-    Err(anyhow!(
-        "DWG_CONVERTER_MISSING: could not convert the DWG. Install the free ODA File Converter \
-         (https://www.opendesign.com/guestfiles/oda_file_converter) or LibreDWG, or save the drawing as DXF in your CAD."
-    ))
+    None
 }
 
-/// Minimal ASCII DXF parser (group code / value pairs).
-pub fn read_dxf(txt: &str) -> Drawing {
-    let lines: Vec<&str> = txt.lines().map(|l| l.trim()).collect();
-    let pairs: Vec<(i32, &str)> = lines
-        .chunks(2)
-        .filter(|c| c.len() == 2)
-        .filter_map(|c| c[0].parse::<i32>().ok().map(|k| (k, c[1])))
-        .collect();
+type Pairs<'a> = [(i32, &'a str)];
+/// A vertex and the bulge of the segment after it.
+type Bulged = (Pt, f64);
 
+/// ASCII DXF parser (group code / value pairs).
+pub fn read_dxf(txt: &str) -> Drawing {
+    let mut lines = txt.lines().map(str::trim);
+    let mut pairs: Vec<(i32, &str)> = vec![];
+    while let (Some(k), Some(v)) = (lines.next(), lines.next()) {
+        if let Ok(k) = k.parse() {
+            pairs.push((k, v));
+        }
+    }
     let mut drawing = Drawing {
         unit_metres: header_units(&pairs),
         geodata: read_geodata(&pairs),
         ..Default::default()
     };
+    let origins = dynamic_blocks(&pairs);
+    let Some(start) = pairs
+        .windows(2)
+        .position(|w| w[0] == (0, "SECTION") && w[1] == (2, "ENTITIES"))
+    else {
+        return drawing;
+    };
     let ents = &mut drawing.entities;
-    let mut in_entities = false;
-    let mut current: Option<Entity> = None;
-    let mut open_polyline: Option<Entity> = None; // POLYLINE waiting for VERTEX/SEQEND
-    let mut open_insert: Option<Entity> = None; // INSERT waiting for ATTRIB/SEQEND
-    let mut attr_tag = String::new();
-    let mut attr_val = String::new();
-    let mut cur_type = String::new();
-    let mut x_pending: Option<f64> = None;
-    let mut circ = (0.0, 0.0, 0.0);
-    let mut arc = (0.0, 360.0);
-    let mut flag70 = 0i32;
-
-    let finish =
-        |e: &mut Entity, t: &str, circ: (f64, f64, f64), arc: (f64, f64), flag70: i32| match t {
-            "CIRCLE" => e.pts = circle(circ.0, circ.1, circ.2, 0.0, 360.0, true),
-            "ARC" => e.pts = circle(circ.0, circ.1, circ.2, arc.0, arc.1, false),
-            "LWPOLYLINE" | "POLYLINE" if flag70 & 1 == 1 && e.pts.len() > 2 => {
-                e.kind = Kind::Polygon
+    // An old-style POLYLINE collects the VERTEX records after it, an INSERT the
+    // ATTRIB ones. `keep` is false for what is not in the model space.
+    let mut polyline: Option<(Entity, Vec<Bulged>, Extrusion, bool)> = None;
+    let mut keep = false;
+    for rec in pairs[start + 1..].chunk_by(|_, b| b.0 != 0) {
+        let name = rec[0].1;
+        match name {
+            "ENDSEC" => break,
+            "VERTEX" => {
+                if let Some((_, v, ..)) = polyline.as_mut()
+                    && int(rec, 70) & 16 == 0
+                {
+                    v.push(((num(rec, 10), num(rec, 20)), num(rec, 42)));
+                }
+                continue;
+            }
+            "ATTRIB" => {
+                if let Some(e) = ents.last_mut().filter(|e| keep && e.kind == Kind::Block)
+                    && let Some(tag) = get(rec, 2)
+                {
+                    e.attributes
+                        .insert(tag.into(), clean_text(get(rec, 1).unwrap_or("")));
+                }
+                continue;
             }
             _ => {}
-        };
-
-    let mut i = 0;
-    while i < pairs.len() {
-        let (k, v) = pairs[i];
-        i += 1;
-        if k == 0 {
-            if let Some(mut e) = current.take() {
-                match cur_type.as_str() {
-                    "VERTEX" => {
-                        if let Some(p) = open_polyline.as_mut() {
-                            p.pts.extend(e.pts);
-                        }
-                    }
-                    "ATTRIB" => {
-                        if let Some(p) = open_insert.as_mut() {
-                            p.attributes.insert(attr_tag.clone(), attr_val.clone());
-                        }
-                    }
-                    "POLYLINE" => {
-                        e.kind = if flag70 & 1 == 1 {
-                            Kind::Polygon
-                        } else {
-                            Kind::Line
-                        };
-                        open_polyline = Some(e);
-                    }
-                    "INSERT" if pairs.get(i - 1).map(|p| p.1 == "ATTRIB").unwrap_or(false) => {
-                        open_insert = Some(e)
-                    }
-                    t if SUPPORTED.contains(&t) => {
-                        finish(&mut e, t, circ, arc, flag70);
-                        ents.push(e);
-                    }
-                    _ => {}
-                }
-            }
-            if (v == "SEQEND" || (v != "VERTEX" && open_polyline.is_some()))
-                && let Some(p) = open_polyline.take()
-            {
-                ents.push(p);
-            }
-            if (v == "SEQEND" || (v != "ATTRIB" && open_insert.is_some()))
-                && let Some(p) = open_insert.take()
-            {
-                ents.push(p);
-            }
-            match v {
-                "SECTION" => {}
-                "ENDSEC" => in_entities = false,
-                _ if !in_entities => {}
-                _ => {
-                    cur_type = v.to_string();
-                    current = Some(Entity::new(v));
-                    circ = (0.0, 0.0, 0.0);
-                    arc = (0.0, 360.0);
-                    flag70 = 0;
-                    x_pending = None;
-                    attr_tag.clear();
-                    attr_val.clear();
-                }
-            }
+        }
+        if let Some((e, v, ext, closed)) = polyline.take() {
+            push_polyline(ents, e, &v, ext, closed);
+        }
+        keep = int(rec, 67) == 0 && int(rec, 60) & 1 == 0;
+        if !keep {
             continue;
         }
-        if k == 2 && v == "ENTITIES" {
-            in_entities = true;
-            continue;
-        }
-        let Some(e) = current.as_mut() else { continue };
-        let num = || v.parse::<f64>().unwrap_or(0.0);
-        match (cur_type.as_str(), k) {
-            (_, 8) => e.layer = v.to_string(),
-            ("ATTRIB", 2) => attr_tag = v.to_string(),
-            ("ATTRIB", 1) => attr_val = v.to_string(),
-            ("INSERT", 2) => e.block = Some(v.to_string()),
-            ("TEXT" | "MTEXT", 1) | ("MTEXT", 3) => {
-                e.text = Some(format!(
-                    "{}{}",
-                    e.text.take().unwrap_or_default(),
-                    clean_mtext(v)
-                ))
+        if name == "POLYLINE" {
+            if int(rec, 70) & (16 | 64) != 0 {
+                continue; // a 3D mesh, not a line
             }
-            ("CIRCLE" | "ARC", 10) => circ.0 = num(),
-            ("CIRCLE" | "ARC", 20) => circ.1 = num(),
-            ("CIRCLE" | "ARC", 40) => circ.2 = num(),
-            ("ARC", 50) => arc.0 = num(),
-            ("ARC", 51) => arc.1 = num(),
-            (_, 70) => flag70 = v.parse().unwrap_or(0),
-            // TEXT stores its insertion point in 10/20 and an optional alignment point in 11/21.
-            ("TEXT" | "MTEXT", 11) | ("TEXT" | "MTEXT", 21) => {}
-            (_, 10) | (_, 11) => x_pending = Some(num()),
-            (t, 20) | (t, 21) if t != "LINE" || e.pts.len() < 2 => {
-                if let Some(x) = x_pending.take() {
-                    // SPLINE: uses control/fit points only (approximation)
-                    e.pts.push((x, num()));
-                }
+            let mut e = Entity::new(name);
+            e.layer = get(rec, 8).unwrap_or("0").into();
+            let closed = int(rec, 70) & 1 == 1;
+            let ext = Extrusion::of(rec, num(rec, 30));
+            polyline = Some((e, vec![], ext, closed));
+        } else if let Some(mut e) = dxf_entity(name, rec) {
+            if let Some(o) = e.block.as_ref().and_then(|b| origins.get(b.as_str())) {
+                e.block = Some(o.to_string());
             }
-            _ => {}
+            ents.push(e);
+        } else {
+            keep = false;
         }
     }
     ents.retain(|e| !e.pts.is_empty());
     drawing
 }
 
-/// `$INSUNITS` -> metres per drawing unit.
+fn get<'a>(rec: &Pairs<'a>, code: i32) -> Option<&'a str> {
+    rec.iter()
+        // Embedded objects repeat codes with other meanings.
+        .take_while(|p| p.0 != 101)
+        .find(|p| p.0 == code)
+        .map(|p| p.1)
+}
+
+fn num(rec: &Pairs, code: i32) -> f64 {
+    get(rec, code).and_then(|v| v.parse().ok()).unwrap_or(0.0)
+}
+
+fn int(rec: &Pairs, code: i32) -> i32 {
+    get(rec, code).and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+/// All the values of a code.
+fn nums(rec: &Pairs, code: i32) -> Vec<f64> {
+    rec.iter()
+        .filter(|p| p.0 == code)
+        .map(|p| p.1.parse().unwrap_or(0.0))
+        .collect()
+}
+
+fn points(rec: &Pairs, x: i32) -> Vec<Pt> {
+    nums(rec, x).into_iter().zip(nums(rec, x + 10)).collect()
+}
+
+/// The plane of an object: its extrusion direction and elevation.
+#[derive(Clone, Copy)]
+struct Extrusion([f64; 3], f64);
+
+impl Extrusion {
+    fn of(rec: &Pairs, z: f64) -> Self {
+        let n = get(rec, 210).map(|_| [num(rec, 210), num(rec, 220), num(rec, 230)]);
+        Extrusion(n.unwrap_or([0.0, 0.0, 1.0]), z)
+    }
+    fn to_world(self, pts: Vec<Pt>) -> Vec<Pt> {
+        pts.into_iter()
+            .map(|p| curves::ocs(self.0, p, self.1))
+            .collect()
+    }
+}
+
+fn push_polyline(
+    ents: &mut Vec<Entity>,
+    mut e: Entity,
+    v: &[(Pt, f64)],
+    ext: Extrusion,
+    closed: bool,
+) {
+    e.pts = ext.to_world(curves::bulged(v, closed));
+    if closed && e.pts.len() > 2 {
+        e.kind = Kind::Polygon;
+    }
+    ents.push(e);
+}
+
+fn dxf_entity(name: &str, rec: &Pairs) -> Option<Entity> {
+    let mut e = Entity::new(name);
+    e.layer = get(rec, 8).unwrap_or("0").into();
+    let p = (num(rec, 10), num(rec, 20));
+    let ext = Extrusion::of(rec, num(rec, 30));
+    match name {
+        "POINT" => e.pts = vec![p],
+        "LINE" => e.pts = vec![p, (num(rec, 11), num(rec, 21))],
+        "CIRCLE" => e.pts = ext.to_world(curves::arc(p, num(rec, 40), 0.0, 0.0, true)),
+        "ARC" => {
+            let (a0, a1) = (num(rec, 50).to_radians(), num(rec, 51).to_radians());
+            e.pts = ext.to_world(curves::arc(p, num(rec, 40), a0, a1, false));
+        }
+        "ELLIPSE" => {
+            let (axis, angles) = ((num(rec, 11), num(rec, 21)), (num(rec, 41), num(rec, 42)));
+            e.set_ellipse(p, axis, num(rec, 40), angles, ext.0[2]);
+        }
+        "SPLINE" => {
+            let ctrl = points(rec, 10);
+            e.pts = if ctrl.is_empty() {
+                curves::through(&points(rec, 11))
+            } else {
+                let degree = int(rec, 71).max(0) as usize;
+                curves::spline(degree, &nums(rec, 40), &ctrl, &nums(rec, 41))
+            };
+        }
+        "LWPOLYLINE" => {
+            let mut v: Vec<(Pt, f64)> = vec![];
+            for &(k, x) in rec {
+                let x = || x.parse::<f64>().unwrap_or(0.0);
+                match (k, v.last_mut()) {
+                    (10, _) => v.push(((x(), 0.0), 0.0)),
+                    (20, Some(l)) => l.0.1 = x(),
+                    (42, Some(l)) => l.1 = x(),
+                    _ => {}
+                }
+            }
+            let ext = Extrusion::of(rec, num(rec, 38));
+            let closed = int(rec, 70) & 1 == 1;
+            let mut one = vec![];
+            push_polyline(&mut one, e, &v, ext, closed);
+            return one.pop();
+        }
+        "TEXT" => {
+            e.pts = ext.to_world(vec![p]);
+            e.text = Some(clean_text(get(rec, 1)?));
+        }
+        "MTEXT" => {
+            // Long texts come in pieces: 3, 3, …, 1.
+            let text: String = rec
+                .iter()
+                .take_while(|p| p.0 != 101)
+                .filter(|p| p.0 == 3 || p.0 == 1)
+                .map(|p| p.1)
+                .collect();
+            e.pts = vec![p];
+            e.text = Some(clean_mtext(&text));
+        }
+        "INSERT" => {
+            e.pts = ext.to_world(vec![p]);
+            e.block = get(rec, 2).map(str::to_string);
+        }
+        _ => return None,
+    }
+    Some(e)
+}
+
+/// A changed dynamic block is stored as an anonymous copy (`*U12`), with the
+/// handle of the block it was made from: copy -> original name.
+fn dynamic_blocks<'a>(pairs: &Pairs<'a>) -> HashMap<&'a str, &'a str> {
+    let records: Vec<&Pairs> = pairs
+        .chunk_by(|_, b| b.0 != 0)
+        .filter(|r| r[0].1 == "BLOCK_RECORD")
+        .collect();
+    let names: HashMap<&str, &str> = records
+        .iter()
+        .filter_map(|r| Some((get(r, 5)?, get(r, 2)?)))
+        .collect();
+    records
+        .iter()
+        .filter_map(|r| {
+            let name = get(r, 2).filter(|n| n.starts_with("*U"))?;
+            Some((name, *names.get(get(r, 1005)?)?))
+        })
+        .collect()
+}
+
 fn header_units(pairs: &[(i32, &str)]) -> Option<f64> {
     let i = pairs.iter().position(|p| p.0 == 9 && p.1 == "$INSUNITS")?;
-    let code: i32 = pairs.get(i + 1).filter(|p| p.0 == 70)?.1.parse().ok()?;
+    unit_metres(pairs.get(i + 1).filter(|p| p.0 == 70)?.1.parse().ok()?)
+}
+
+/// `$INSUNITS` -> metres per drawing unit.
+pub(crate) fn unit_metres(code: i32) -> Option<f64> {
     match code {
         1 => Some(0.0254),
         2 => Some(0.3048),
@@ -373,27 +465,90 @@ fn read_geodata(pairs: &[(i32, &str)]) -> Option<GeoData> {
     (seen.0 && seen.1).then_some(g)
 }
 
-fn circle(cx: f64, cy: f64, r: f64, a0: f64, a1: f64, closed: bool) -> Vec<(f64, f64)> {
-    let mut a1 = a1;
-    if a1 <= a0 {
-        a1 += 360.0;
+/// Special characters of TEXT and attributes: `%%d` is °, `%%c` is Ø…
+pub(crate) fn clean_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(['%', '\\']) {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let b = rest.as_bytes();
+        if rest.starts_with("%%") && b.len() > 2 {
+            let known = match b[2].to_ascii_lowercase() {
+                b'd' => Some("°"),
+                b'c' => Some("Ø"),
+                b'p' => Some("±"),
+                b'%' => Some("%"),
+                b'u' | b'o' | b'k' => Some(""),
+                _ => None,
+            };
+            if let Some(k) = known {
+                out.push_str(k);
+                rest = &rest[3..];
+                continue;
+            }
+        } else if let Some(c) = unicode_escape(rest) {
+            out.push(c);
+            rest = &rest[7..];
+            continue;
+        }
+        out.push_str(&rest[..1]);
+        rest = &rest[1..];
     }
-    let n = 36;
-    let mut v: Vec<(f64, f64)> = (0..=n)
-        .map(|k| {
-            let a = (a0 + (a1 - a0) * k as f64 / n as f64).to_radians();
-            (cx + r * a.cos(), cy + r * a.sin())
-        })
-        .collect();
-    if closed {
-        v.pop();
-    }
-    v
+    out.push_str(rest);
+    out.trim().to_string()
 }
 
-fn clean_mtext(s: &str) -> String {
-    let re = regex::Regex::new(r"\\[A-Za-z][^;\\]*;|\\P|[{}]").unwrap();
-    re.replace_all(s, " ").trim().to_string()
+/// `\U+00E9` -> é
+fn unicode_escape(s: &str) -> Option<char> {
+    let hex = s
+        .strip_prefix("\\U+")
+        .or(s.strip_prefix("\\u+"))?
+        .get(..4)?;
+    char::from_u32(u32::from_str_radix(hex, 16).ok()?)
+}
+
+/// MTEXT without its formatting codes (fonts, heights, colours…).
+pub(crate) fn clean_mtext(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(['\\', '{', '}']) {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        if let Some(c) = unicode_escape(rest) {
+            out.push(c);
+            rest = &rest[7..];
+            continue;
+        }
+        let mut it = rest.chars();
+        if it.next() != Some('\\') {
+            rest = it.as_str(); // a brace
+            continue;
+        }
+        match it.next() {
+            Some('P' | 'X' | 'N' | '~') => out.push(' '),
+            Some(c @ ('\\' | '{' | '}')) => out.push(c),
+            // Stacked text, such as a fraction: "\S1/2;"
+            Some('S') => {
+                let (a, b) = it.as_str().split_once(';').unwrap_or((it.as_str(), ""));
+                out.push_str(&a.replace(['^', '#'], "/"));
+                rest = b;
+                continue;
+            }
+            Some('A' | 'C' | 'c' | 'F' | 'f' | 'H' | 'Q' | 'T' | 'W' | 'p') => {
+                // "\H2.5x;": the code ends at the semicolon.
+                if let Some((_, b)) = it.as_str().split_once(';') {
+                    rest = b;
+                    continue;
+                }
+            }
+            _ => {} // \L, \O, \K and their ends
+        }
+        rest = it.as_str();
+    }
+    out.push_str(rest);
+    let joined = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    clean_text(&joined)
 }
 
 #[cfg(test)]
@@ -414,6 +569,27 @@ mod tests {
         assert_eq!(e[3].text.as_deref(), Some("Rua A"));
         assert_eq!(e[3].pts, vec![(1.0, 1.0)]);
         assert_eq!(d.unit_metres, Some(0.001));
+    }
+    #[test]
+    fn old_polylines_paper_space_and_bulges() {
+        let dxf = "0\nSECTION\n2\nENTITIES\n\
+0\nPOLYLINE\n8\nNET\n66\n1\n10\n0\n20\n0\n30\n0\n0\nVERTEX\n10\n5\n20\n5\n0\nVERTEX\n10\n6\n20\n7\n0\nSEQEND\n\
+0\nLINE\n8\nFRAME\n67\n1\n10\n1\n20\n2\n11\n3\n21\n4\n\
+0\nLWPOLYLINE\n8\nNET\n90\n2\n70\n0\n10\n0\n20\n0\n42\n1\n10\n2\n20\n0\n0\nENDSEC\n0\nEOF\n";
+        let e = read_dxf(dxf).entities;
+        assert_eq!(e.len(), 2, "the paper space frame is left out");
+        assert_eq!(e[0].pts, vec![(5.0, 5.0), (6.0, 7.0)]);
+        assert!(e[1].pts.iter().any(|p| (p.1 + 1.0).abs() < 1e-9));
+    }
+    #[test]
+    fn cleans_texts() {
+        assert_eq!(clean_text("45%%d  \\U+00C9"), "45°  É");
+        assert_eq!(clean_text("100%"), "100%");
+        assert_eq!(
+            clean_mtext("{\\fArial|b0|i0;\\H2.5x;Rua A\\PN\\U+00BA 10}"),
+            "Rua A Nº 10"
+        );
+        assert_eq!(clean_mtext("\\A1;3\\S1/2; \\\\x"), "31/2 \\x");
     }
     #[test]
     fn reads_geodata() {

@@ -71,7 +71,9 @@ The app uses the operating system's web view: Microsoft Edge WebView2 on Windows
 
 ## External converters (optional, not bundled)
 
-DWG files are converted by tools that the user installs separately:
+DWG files are read by Projetista itself (`src/dwg`). The format was learned from the Open Design Specification for .dwg files and from the sources of [GNU LibreDWG](https://www.gnu.org/software/libredwg/) (GPL-3.0-or-later), whose test drawings are also used in `tests/dwg`.
+
+Only when that fails, a converter that the user installed separately is tried:
 
 - ODA File Converter, from the Open Design Alliance, which is freeware under its own terms;
 - LibreDWG `dwg2dxf` (GPL-3.0-or-later).
