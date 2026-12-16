@@ -21,6 +21,9 @@ pub const SAME_SPOT_M: f64 = 12.0;
 /// A pole this much farther from the cable than an accepted pole at the same spot is on the other
 /// side of the street, so it is not used.
 pub const SIDE_MARGIN_M: f64 = 4.0;
+/// How far from an anchored cable its side still counts, in metres: the width of a wide avenue.
+/// Poles farther away belong to other streets.
+pub const ANCHOR_REACH_M: f64 = 25.0;
 
 /// A pole in degrees (`lon`, `lat`), with its ID from the `name` tag.
 #[derive(Debug, Clone, PartialEq)]
@@ -141,26 +144,46 @@ pub fn pair_anchored(
     }
 
     // Candidates: poles within the tolerance, closest to the cable first. Each one knows the
-    // cable, the place along it that it stands at and the side it stands on.
-    let mut candidates: Vec<(f64, usize, usize, f64, i8)> = pole_points
+    // cable and the place along it that it stands at.
+    let mut candidates: Vec<(f64, usize, usize, f64)> = pole_points
         .iter()
         .enumerate()
         .filter(|(index, _)| !verdicts[*index].used)
         .filter_map(|(index, point)| {
             let nearest = cable_tree.nearest_neighbor(*point)?;
-            let (distance, fraction, side) = place(point, nearest.geom());
+            let (distance, fraction, _) = place(point, nearest.geom());
             let along = nearest.data.start + nearest.data.length * fraction;
-            (distance <= tolerance_m).then_some((distance, index, nearest.data.cable, along, side))
+            (distance <= tolerance_m).then_some((distance, index, nearest.data.cable, along))
         })
         .collect();
     candidates.sort_by(|first, second| first.0.total_cmp(&second.0).then(first.1.cmp(&second.1)));
 
-    for (distance, index, cable, along, side) in candidates {
+    // The anchored cables, each with the side its anchor stands on and its own segments. A pole
+    // within the reach of one of them, on the other side, is not used, whichever cable is
+    // nearest to it: the wire is tied to the pole on its side of the street.
+    let anchored: Vec<(i8, Vec<Line<[f64; 2]>>)> = anchor_side
+        .iter()
+        .map(|(&cable, &side)| {
+            let segments = cable_tree
+                .iter()
+                .filter(|segment| segment.data.cable == cable)
+                .map(|segment| segment.geom().clone())
+                .collect();
+            (side, segments)
+        })
+        .collect();
+
+    for (distance, index, cable, along) in candidates {
         let point = pole_points[index];
-        if let Some(&wanted) = anchor_side.get(&cable) {
-            if side != 0 && side != wanted {
-                continue;
-            }
+        let beside_anchor = anchored.iter().any(|(wanted, segments)| {
+            segments
+                .iter()
+                .map(|segment| place(&point, segment))
+                .min_by(|first, second| first.0.total_cmp(&second.0))
+                .is_some_and(|(near, _, on)| near <= ANCHOR_REACH_M && on != 0 && on != *wanted)
+        });
+        if beside_anchor {
+            continue;
         }
         verdicts[index].cable_distance_m = Some(distance);
         let near_other = accepted
@@ -433,5 +456,25 @@ mod tests {
         assert!(used("east_far"));
         assert!(!used("west_near"));
         assert!(!used("west_far"));
+    }
+
+    #[test]
+    fn an_anchor_drops_the_poles_on_the_other_side_even_if_another_cable_is_nearer() {
+        // Cable A (anchored, the pole east of it) and cable B, 3 m west of A, with its own pole
+        // 1 m from B: that pole is nearer to B, but it is across the street from the anchor.
+        let east = 500_000.0;
+        let cable_a = vec![lonlat(east, 0.0), lonlat(east, 200.0)];
+        let cable_b = vec![lonlat(east - 3.0, 0.0), lonlat(east - 3.0, 200.0)];
+        let poles = vec![
+            pole("anchor", east + 7.0, 100.0),
+            pole("across_near_b", east - 4.0, 100.0),
+            pole("same_side", east + 5.0, 150.0),
+        ];
+        let anchors = [Anchor { cable: 0, pole: 0 }];
+        let verdicts = pair_anchored(&poles, &[cable_a, cable_b], ZONE, true, TOLERANCE_M, 0.0, &anchors);
+        let used = |id: &str| verdicts.iter().find(|v| v.id == id).unwrap().used;
+        assert!(used("anchor"));
+        assert!(used("same_side"));
+        assert!(!used("across_near_b"));
     }
 }
