@@ -21,6 +21,56 @@ pub fn filter(d: &mut Drawing, layers: &[String], skip_texts: bool) {
     }
 }
 
+/// Middle point of the drawing and how much ground most of it covers: the
+/// larger side of the box with the central 80% of the objects.
+fn extent(d: &Drawing) -> Option<((f64, f64), f64)> {
+    let mut x: Vec<f64> = d.entities.iter().map(|e| e.pts[0].0).collect();
+    let mut y: Vec<f64> = d.entities.iter().map(|e| e.pts[0].1).collect();
+    if x.is_empty() {
+        return None;
+    }
+    x.sort_by(f64::total_cmp);
+    y.sort_by(f64::total_cmp);
+    let n = x.len();
+    let span = |v: &[f64]| v[n - 1 - n / 10] - v[n / 10];
+    Some(((x[n / 2], y[n / 2]), span(&x).max(span(&y))))
+}
+
+/// Removes stray objects, left by accident far from the drawing, which make
+/// Google Earth open showing half the planet. Returns how many there are;
+/// with `keep`, only counts them.
+pub fn drop_far(d: &mut Drawing, keep: bool) -> usize {
+    let n = d.entities.len();
+    let Some((c, span)) = extent(d).filter(|e| n >= 20 && e.1 > 0.0) else {
+        return 0;
+    };
+    let far = |p: &(f64, f64)| (p.0 - c.0).abs().max((p.1 - c.1).abs()) > 2.0 * span;
+    let is_far = |e: &crate::cad::Entity| e.pts.iter().all(far);
+    let count = d.entities.iter().filter(|e| is_far(e)).count();
+    // More than a few is not an accident: the drawing has several parts.
+    if count * 20 > n {
+        return 0;
+    }
+    if !keep {
+        d.entities.retain(|e| !is_far(e));
+    }
+    count
+}
+
+/// Metres per drawing unit. The declared unit is often wrong (drawings in UTM
+/// metres saved with AutoCAD's default, millimetres), so coordinates that can
+/// only be UTM metres win over it.
+pub fn unit_metres(d: &Drawing) -> f64 {
+    if let Some(((x, y), span)) = extent(d)
+        && (100_000.0..=900_000.0).contains(&x)
+        && (1_000_000.0..=10_000_000.0).contains(&y)
+        && y > 20.0 * span
+    {
+        return 1.0;
+    }
+    d.unit_metres.unwrap_or(1.0)
+}
+
 /// Layers and entity counts.
 pub fn layers(d: &Drawing) -> Vec<(String, usize)> {
     let mut m: BTreeMap<String, usize> = BTreeMap::new();
@@ -348,4 +398,35 @@ pub fn coord(text: &str, datum: Datum) -> Result<Vec<CoordRow>> {
             }
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stray_objects_and_real_units() {
+        let point = |x: f64, y: f64| {
+            let mut e = crate::cad::Entity::new("POINT");
+            e.pts = vec![(x, y)];
+            e
+        };
+        let mut d = Drawing {
+            unit_metres: Some(0.001),
+            ..Default::default()
+        };
+        d.entities = (0..60)
+            .map(|i| point(452_000.0 + i as f64 * 10.0, 7_415_000.0 + i as f64))
+            .collect();
+        d.entities.push(point(921_000.0, 14_832_000.0));
+        assert_eq!(unit_metres(&d), 1.0, "UTM metres declared as millimetres");
+        assert_eq!(drop_far(&mut d, true), 1);
+        assert_eq!(d.entities.len(), 61);
+        assert_eq!(drop_far(&mut d, false), 1);
+        assert_eq!(d.entities.len(), 60);
+        // A sheet really drawn in millimetres keeps its unit.
+        d.entities = (0..60)
+            .map(|i| point(i as f64 * 9_000.0, i as f64 * 70_000.0))
+            .collect();
+        assert_eq!(unit_metres(&d), 0.001);
+    }
 }

@@ -102,7 +102,7 @@ Run it without arguments to open the interface in your browser instead of a wind
 
 ### Build from source
 
-You need [Rust](https://rustup.rs) 1.85 or newer.
+You need [Rust](https://rustup.rs) 1.88 or newer.
 
 ```sh
 git clone https://github.com/23Edu4rd0/projetista
@@ -121,12 +121,11 @@ cd app && npx @tauri-apps/cli@^2 build                # build installers for thi
 
 ### Opening DWG files
 
-DWG is a closed format. Projetista reads **DXF** natively and converts DWG with one of these free tools:
+Projetista reads **DWG natively**, from R13 to 2018 and later (AC1012 to AC1032). There is nothing else to install. It reads the model space: lines, polylines, arcs, circles, ellipses, splines, points, texts, blocks with their attributes, layers, units and the geographic location.
 
-- **ODA File Converter** (recommended, Windows/macOS/Linux): <https://www.opendesign.com/guestfiles/oda_file_converter>. It is found automatically in its default install folder. Otherwise, set `ODA_CONVERTER` to the path of the executable.
-- **LibreDWG** `dwg2dxf`, if it is on your `PATH`.
+3D solids, hatches, dimensions and tables are skipped, as they are in DXF files. Drawings with a password cannot be opened.
 
-If neither is installed, save the drawing as DXF in your CAD program. The interface shows whether a converter was found.
+If a file cannot be read natively and you have **ODA File Converter** or **LibreDWG** `dwg2dxf` installed, Projetista tries it as a last resort. Set `ODA_CONVERTER` if it is not in its default folder.
 
 ## Using the command line
 
@@ -228,7 +227,9 @@ src/
   main.rs      command line
   ui.rs        the interface's API (in-process for the app, local web server for the browser)
   ui/          interface (HTML/CSS/JS, EN + PT-BR texts, Leaflet, Inter and JetBrains Mono fonts, Lucide icons)
-  cad.rs       DXF reader (+ DWG through an external converter), AutoCAD GEODATA
+  cad.rs       opens drawings; DXF reader, AutoCAD GEODATA
+  dwg/         native DWG reader (R13 to 2018+)
+  curves.rs    arcs, bulges, splines and object coordinates, for both readers
   locate.rs    automatic location pipeline
   georef.rs    transforms, address search, fitting a drawing to a reference
   geo.rs       UTM, datums, EPSG, similarity fit, Douglas–Peucker

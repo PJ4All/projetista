@@ -7,7 +7,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use projetista::ui::{ApiError, Session};
+use projetista::ui::{ApiError, Session, unlocked};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -58,6 +58,10 @@ fn err(e: impl std::fmt::Display) -> ApiError {
 /// the window's thread so the interface stays responsive.
 #[tauri::command]
 async fn api(state: State<'_, App>, route: String, body: Value) -> Result<Value, ApiError> {
+    // Answered without the session, which a running search holds.
+    if let Some(out) = unlocked(&route) {
+        return Ok(out);
+    }
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         session

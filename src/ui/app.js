@@ -62,7 +62,7 @@ function applyI18n() {
   $$('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
   $$('[data-i18n-html]').forEach(el => { el.innerHTML = t(el.dataset.i18nHtml); });
   $$('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
-  $$('.drop').forEach(d => d._paint && d._paint());
+  $$('.drop').forEach(d => { d._paint && d._paint(); d._recent && d._recent(); });
   rerenders.forEach(f => { try { f(); } catch (e) { console.warn(e); } });
 }
 
@@ -136,13 +136,27 @@ function dropzone(id, onLoad) {
       : `<span class="dz">${icon('upload')}</span><div><b>${esc(t('drop.here'))}</b>${esc(t('drop.or_click'))} (${accept.replaceAll(',', ', ')})</div>`;
   };
   el._paint();
+  // Desktop app: the last files, one click away. (A browser does not tell where a file is.)
+  const last = document.createElement('div'); last.className = 'lately'; el.after(last);
+  el._recent = () => {
+    const list = TAURI && !chosen && settings.recent ? store.get('files', []).filter(f => accept.split(',').includes('.' + f.name.split('.').pop().toLowerCase())).slice(0, 4) : [];
+    last.innerHTML = list.length ? `<small>${esc(t('drop.recent'))}</small>` + list.map((f, i) => `<button type="button" data-i="${i}" title="${esc(f.path)}">${icon('file')}<span>${esc(f.name)}</span></button>`).join('') : '';
+    last.querySelectorAll('button').forEach(b => b.onclick = async () => {
+      const path = list[b.dataset.i].path, f = await invoke('stat_file', {path});
+      if (f) return use(f);
+      store.set('files', store.get('files', []).filter(x => x.path !== path)); el._recent();
+      toast(t('drop.gone'), true);
+    });
+  };
+  el._recent();
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = accept; inp.hidden = true; document.body.appendChild(inp);
   // `f` is a browser File, or {name, path, size} from the desktop app (read by Rust).
   const use = async f => {
     if (!f) return;
     chosen = f;
     files[id] = f.path ? {name: f.name, path: f.path} : await readFile(f);
-    el.classList.add('full'); el._paint();
+    if (f.path && settings.recent) store.set('files', [{name: f.name, path: f.path}, ...store.get('files', []).filter(x => x.path !== f.path)].slice(0, 12));
+    el.classList.add('full'); el._paint(); el._recent();
     if (onLoad) try { await onLoad(files[id]); } catch (e) { toast(e.message, true); }
   };
   el.onclick = async () => {
@@ -216,19 +230,98 @@ if (TAURI) {
 
 // ------------------------------------------------------------------ map viewer
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+// The same service under its other name. Browsers open only six connections per name, so the
+// roads and names, asked for here, do not wait in line behind the photos.
+const ESRI_NAMES = 'https://services.arcgisonline.com/ArcGIS/rest/services/';
 const ESRI_ATTR = 'Imagery © Esri, Maxar, Earthstar Geographics';
-const tiles = (url, o = {}) => L.tileLayer(url, {maxZoom: 21, maxNativeZoom: 19, ...o});
+const NO_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=';
+// Map tiles that never leave a hole. Close to the ground, the photo of a farther zoom (always
+// there, and shared by many tiles) is shown enlarged at once, and the sharpest one that exists
+// replaces it when it arrives. Where there is none, common in the countryside, the enlarged one
+// stays, instead of Esri's grey "Map data not yet available" picture.
+const Tiles = typeof L === 'undefined' ? null : L.GridLayer.extend({
+  // While a zoom animation runs only its end matters: no requests for the steps between.
+  // `solid` is false for the layers of roads and names, drawn over the photo: no enlarging there.
+  // `stretch` is how many zooms a tile may be enlarged: a blurred photo is still useful while the
+  // sharp one loads, but writing turns into giant letters across the screen.
+  options: {maxZoom: 21, maxNativeZoom: 19, sureZoom: 16, solid: true, stretch: Infinity, updateWhenZooming: false, keepBuffer: 2},
+  initialize(url, o) { this._url = url; this._missing = new Set(); L.setOptions(this, o); },
+  createTile(c, done) {
+    const tile = document.createElement('div'), far = this.options.solid ? Math.max(0, c.z - this.options.sureZoom) : 0;
+    tile.className = 'tile'; tile._imgs = new Set();
+    let best = Infinity, ready = false;
+    // Loads the tile `up` zooms farther and shows the part of it that this one covers.
+    const load = (up, failed) => {
+      const z = c.z - up, x = c.x >> up, y = c.y >> up, n = 2 ** up, img = new Image();
+      tile._imgs.add(img); img.alt = '';
+      img.style.cssText = `width:${n * 100}%;height:${n * 100}%;left:${(x * n - c.x) * 100}%;top:${(y * n - c.y) * 100}%`;
+      img.onload = () => {
+        tile._imgs.delete(img);
+        if (up < best) { best = up; tile.replaceChildren(img); }
+        if (!ready) { ready = true; done(null, tile); }
+      };
+      img.onerror = () => { tile._imgs.delete(img); failed(); };
+      // With blankTile=false a missing image is an error, not a picture.
+      img.src = L.Util.template(this._url, {z, x, y}) + (up < far ? '?blankTile=false' : '');
+    };
+    const sharper = up => {
+      const key = `${c.z - up}/${c.x >> up}/${c.y >> up}`;
+      if (up >= far || up >= best) return;
+      if (this._missing.has(key)) return sharper(up + 1);
+      load(up, () => { if (ready) this._missing.add(key); sharper(up + 1); });
+    };
+    const first = () => { if (!tile._gone) load(far, () => { if (!ready) { ready = true; done(new Error('tile'), tile); } }); };
+    // The names and the sharper photos wait until the zoom has settled: the mouse wheel goes through
+    // several zooms, and those of the ones in between would only hold back the last.
+    const settled = fn => { if (this._map._animatingZoom) setTimeout(fn, 400); else queueMicrotask(fn); };
+    if (this.options.solid) first(); else settled(first);
+    // After the farther photos of all the tiles, which are few and cover the whole screen.
+    settled(() => { if (!tile._gone) sharper(0); });
+    tile._resume = () => { tile._gone = false; sharper(0); };
+    return tile;
+  },
+  // Leaflet calls this when the zoom changes: stop everything still loading for the old one, also
+  // the sharper photo of a tile that already shows something.
+  _abortLoading() {
+    for (const k in this._tiles) {
+      const x = this._tiles[k];
+      if (x.coords.z === this._tileZoom) { if (x.el._gone) x.el._resume(); continue; } // back to this zoom
+      if (x.loaded) this._stop(x.el); else this._removeTile(k);
+    }
+  },
+  _stop(tile) {
+    tile._gone = true;
+    tile._imgs.forEach(img => { img.onload = img.onerror = null; img.src = NO_IMAGE; });
+    tile._imgs.clear();
+  },
+  _removeTile(k) {
+    if (this._tiles[k]) this._stop(this._tiles[k].el);
+    L.GridLayer.prototype._removeTile.call(this, k);
+  },
+  // Leaflet keeps the tiles of the old zoom, enlarged, until all the new ones arrive.
+  _setZoomTransform(level, center, zoom) {
+    L.GridLayer.prototype._setZoomTransform.call(this, level, center, zoom);
+    level.el.style.display = zoom - level.zoom > this.options.stretch ? 'none' : '';
+  },
+  // Over a photo the old names would show through the new ones, so they are not kept.
+  _retainParent(...a) { return this.options.solid && L.GridLayer.prototype._retainParent.apply(this, a); },
+  _retainChildren(...a) { if (this.options.solid) L.GridLayer.prototype._retainChildren.apply(this, a); },
+});
+const tiles = (url, o = {}) => new Tiles((o.solid === false ? ESRI_NAMES : ESRI) + url + '/MapServer/tile/{z}/{y}/{x}', o);
+const names = (url, o = {}) => tiles(url, {solid: false, stretch: 1, ...o});
 // All from Esri's public tile services (no key needed): satellite with roads and place names, like
 // Google Earth; a street map like Google Maps;
 // a light map for checking colours; terrain.
 const BASEMAPS = {
-  satellite: {light: false, make: () => [tiles(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', {attribution: ESRI_ATTR}),
-    tiles(ESRI + 'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}'),
-    tiles(ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}')]},
-  map: {light: true, make: () => [tiles(ESRI + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}', {attribution: 'Tiles © Esri, HERE, Garmin, OpenStreetMap contributors'})]},
-  light: {light: true, make: () => [tiles(ESRI + 'Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {maxNativeZoom: 16, attribution: 'Tiles © Esri, HERE, Garmin, OpenStreetMap contributors'}),
-    tiles(ESRI + 'Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {maxNativeZoom: 16})]},
-  terrain: {light: true, make: () => [tiles(ESRI + 'World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {attribution: 'Tiles © Esri'})]},
+  satellite: {light: false, make: () => [tiles('World_Imagery', {attribution: ESRI_ATTR}),
+    names('Reference/World_Transportation'),
+    names('Reference/World_Boundaries_and_Places', {maxZoom: 17})]}, // nothing in it any closer
+  map: {light: true, make: () => [tiles('World_Street_Map', {sureZoom: 19, stretch: 2, attribution: 'Tiles © Esri, HERE, Garmin, OpenStreetMap contributors'})]},
+  // The light map ends at zoom 16; closer, the street map without its colours takes its place.
+  light: {light: true, make: () => [tiles('Canvas/World_Light_Gray_Base', {maxZoom: 16, attribution: 'Tiles © Esri, HERE, Garmin, OpenStreetMap contributors'}),
+    names('Canvas/World_Light_Gray_Reference', {maxZoom: 16}),
+    tiles('World_Street_Map', {minZoom: 17, sureZoom: 19, stretch: 2, className: 'grey-tiles'})]},
+  terrain: {light: true, make: () => [tiles('World_Topo_Map', {sureZoom: 19, stretch: 2, attribution: 'Tiles © Esri'})]},
 };
 
 // Geographic (SIRGAS 2000 / WGS84) -> UTM, for the cursor readout.
@@ -250,38 +343,84 @@ function dms(v, pos, neg) {
   return `${d}°${String(m).padStart(2, '0')}′${s.toFixed(2).padStart(5, '0')}″${v < 0 ? neg : pos}`;
 }
 const kindOf = g => { const k = g.kinds || {}; return Object.keys(k).sort((a, b) => k[b] - k[a])[0] || 'point'; };
+const plain = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const latLonText = ll => settings.coordfmt === 'dms' ? `${dms(ll.lat, 'N', 'S')}  ${dms(ll.lng, 'E', 'W')}` : `${ll.lat.toFixed(6)}, ${ll.lng.toFixed(6)}`;
+const utmText = ll => { const u = toUtm(ll.lat, ll.lng); return `${u.e.toFixed(2)} ${u.n.toFixed(2)} ${u.zone}${u.south ? 'S' : 'N'}`; };
+async function copyText(s) {
+  try { await navigator.clipboard.writeText(s); } catch (e) {
+    const a = document.createElement('textarea'); a.value = s; a.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove();
+  }
+  toast(t('viewer.copied', {text: s}));
+}
+
+// Points -> metres on a plane touching the ellipsoid at the first one (right to the centimetre
+// over the distances people measure on a map).
+function toPlane(pts) {
+  const f = 1 / 298.257222101, e2 = f * (2 - f), p = pts[0].lat * Math.PI / 180, w = 1 - e2 * Math.sin(p) ** 2;
+  const N = 6378137 / Math.sqrt(w), M = N * (1 - e2) / w, r = Math.PI / 180;
+  return pts.map(q => [(q.lng - pts[0].lng) * r * N * Math.cos((q.lat + pts[0].lat) / 2 * r), (q.lat - pts[0].lat) * r * M]);
+}
+const metric = (v, unit, big, per) => (v >= per ? (v / per).toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en', {maximumFractionDigits: 3}) + ' ' + big
+  : v.toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en', {maximumFractionDigits: v < 100 ? 2 : 1}) + ' ' + unit);
 
 const viewers = {};
 class Viewer {
-  constructor(id) { this.id = id; this.el = document.getElementById(id); this.hidden = new Set(); this.override = null; this.labels = null; viewers[id] = this; }
+  constructor(id) {
+    this.id = id; this.el = document.getElementById(id); this.hidden = new Set(); this.override = null; this.labels = null; this.icons = null;
+    this.blocked = () => false; // true while a click on the map means something else
+    viewers[id] = this;
+  }
   ensure() {
     if (this.map) return true;
     if (typeof L === 'undefined') { this.el.innerHTML = `<div class="map-empty">${esc(t('viewer.no_leaflet'))}</div>`; return false; }
-    const m = L.map(this.el, {zoomControl: false, preferCanvas: true, attributionControl: true});
+    const m = L.map(this.el, {zoomControl: false, attributionControl: true, fadeAnimation: false});
     this.map = m;
+    // The drawing has a pane and a canvas of its own, so it can be moved as one picture.
+    m.createPane('drawing').style.zIndex = 400;
+    this.pane = m.getPane('drawing'); this.pane.style.transformOrigin = '0 0';
+    this.canvas = L.canvas({pane: 'drawing', padding: .2});
+    m.createPane('tools').style.zIndex = 450;
     m.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
     L.control.zoom({position: 'topleft', zoomInText: icon('plus'), zoomOutText: icon('minus'), zoomInTitle: '+', zoomOutTitle: '−'}).addTo(m);
-    // zoom to data
-    const Fit = L.Control.extend({onAdd: () => {
-      const d = L.DomUtil.create('div', 'leaflet-bar');
-      this.fitBtn = L.DomUtil.create('a', '', d); this.fitBtn.href = '#'; this.fitBtn.innerHTML = icon('scan'); this.fitBtn.setAttribute('role', 'button');
-      L.DomEvent.on(this.fitBtn, 'click', e => { L.DomEvent.preventDefault(e); L.DomEvent.stopPropagation(e); this.fit(); });
+    // zoom to data, search, measure
+    const Bar = L.Control.extend({onAdd: () => {
+      const d = L.DomUtil.create('div', 'leaflet-bar map-tools');
+      const add = (name, run) => {
+        const a = L.DomUtil.create('a', '', d); a.href = '#'; a.innerHTML = icon(name); a.setAttribute('role', 'button');
+        L.DomEvent.on(a, 'click', e => { L.DomEvent.stop(e); run(); });
+        return a;
+      };
+      L.DomEvent.disableClickPropagation(d);
+      this.fitBtn = add('scan', () => this.fit());
+      this.findBtn = add('search', () => this.openSearch(!this.searchEl.classList.contains('show')));
+      this.rulerBtn = add('ruler', () => this.measure(!this.measuring));
       return d;
     }});
-    new Fit({position: 'topleft'}).addTo(m);
-    // basemap switcher (bottom left), scale above it
+    new Bar({position: 'topleft'}).addTo(m);
+    this.makeSearch();
+    // scale (bottom left)
     const Switch = L.Control.extend({onAdd: () => {
       this.switchEl = L.DomUtil.create('div', 'basemaps');
       L.DomEvent.disableClickPropagation(this.switchEl);
       return this.switchEl;
     }});
-    new Switch({position: 'bottomleft'}).addTo(m);
     L.control.scale({imperial: false, position: 'bottomleft'}).addTo(m);
     // cursor coordinates (bottom right, above the attribution)
     const Coords = L.Control.extend({onAdd: () => { this.coordsEl = L.DomUtil.create('div', 'coords'); return this.coordsEl; }});
     new Coords({position: 'bottomright'}).addTo(m);
-    m.on('mousemove', e => this.showCoords(e.latlng));
-    m.on('mouseout', () => { this.coordsEl.innerHTML = ''; });
+    // basemap switcher in the corner, above the coordinates
+    new Switch({position: 'bottomright'}).addTo(m);
+    // The pointer is followed on the page itself: over a canvas, Leaflet reports only one move
+    // every 32 ms and drops the others, even the last one.
+    let at = null, queued = 0;
+    this.onMove(e => {
+      at = e.latlng;
+      if (!queued) queued = requestAnimationFrame(() => { queued = 0; if (at) this.showCoords(at); });
+    });
+    // Not Leaflet's "mouseout", which also fires when the pointer leaves an object of the drawing.
+    this.el.addEventListener('mouseleave', () => { at = null; this.coordsEl.innerHTML = ''; });
+    m.on('contextmenu', e => this.menu(e.latlng));
     // layers panel (top right)
     const Layers = L.Control.extend({onAdd: () => {
       this.legendEl = L.DomUtil.create('div', 'legend-box' + (store.get('layers_collapsed', false) ? ' collapsed' : ''));
@@ -296,14 +435,20 @@ class Viewer {
     m.setView(r || [-15, -52], r ? 13 : 4);
     return true;
   }
+  // Calls `fn({latlng})` for every move of the pointer; returns a function that stops it.
+  onMove(fn) {
+    const on = e => { if (!e.target.closest('.leaflet-control, .map-search')) fn({latlng: this.map.mouseEventToLatLng(e)}); };
+    this.el.addEventListener('mousemove', on);
+    return () => this.el.removeEventListener('mousemove', on);
+  }
   setBase(name) {
     if (!BASEMAPS[name]) name = 'satellite';
+    if (name === this.baseName) return;
     if (this.base) this.base.forEach(l => this.map.removeLayer(l));
     this.baseName = name;
-    let warned = false;
     this.base = BASEMAPS[name].make();
     this.base.forEach(l => {
-      l.on('tileerror', () => { if (!warned && !Viewer.warned) { warned = Viewer.warned = true; toast(t('viewer.no_tiles')); } });
+      l.on('tileerror', () => { if (!Viewer.warned) { Viewer.warned = true; toast(t('viewer.no_tiles')); } });
       l.addTo(this.map);
     });
     this.el.classList.toggle('light-base', BASEMAPS[name].light);
@@ -315,7 +460,10 @@ class Viewer {
     this.switchEl.querySelectorAll('button').forEach(b => b.onclick = () => {
       setSetting('basemap', b.dataset.b);
     });
-    if (this.fitBtn) this.fitBtn.title = t('viewer.fit');
+    this.fitBtn.title = t('viewer.fit') + ' (F)';
+    this.findBtn.title = t('viewer.search') + ' (Ctrl+F)';
+    this.rulerBtn.title = t('viewer.measure') + ' (M)';
+    this.searchEl.querySelector('input').placeholder = t('viewer.search_ph');
   }
   showCoords(ll) {
     if (!settings.coords) return;
@@ -324,74 +472,285 @@ class Viewer {
     this.coordsEl.innerHTML = `<span>${geo}</span><span>E ${spaced(u.e, 1)}  N ${spaced(u.n, 1)}</span><span class="z">${u.zone}${u.south ? 'S' : 'N'}</span>`;
   }
   setHint(text) { if (!this.ensure()) return; this.hint.textContent = text || ''; this.hint.classList.toggle('show', !!text); }
+
+  // ---------- the drawing
   style(p) {
     const o = (this.override && this.override(p._group)) || {};
     return {color: o.color || p._color, weight: Math.max(2, o.width ?? p._width ?? 2), opacity: 1, lineCap: 'round', lineJoin: 'round',
       fillColor: o.color || p._fill || p._color, fillOpacity: o.fill_opacity ?? p._fill_opacity ?? .35};
   }
+  featureStyle(f) {
+    // L.geoJSON applies `style` to point markers too, so points get their own style here.
+    return /Point/.test(f.geometry.type)
+      ? {radius: this.many ? 3.5 : 5, color: '#000', opacity: .8, weight: 1, fillColor: this.style(f.properties).color, fillOpacity: 1}
+      : this.style(f.properties);
+  }
   show(geojson, groups, opts = {}) {
     if (!this.ensure()) return;
     this.el.querySelector('.map-empty')?.remove();
+    if (opts.fit !== false) this.hidden.clear();
     this.data = geojson; this.groups = groups || this.groups || [];
     this.render();
     this.legend();
     if (opts.fit !== false) this.fit();
   }
+  isHidden(name) { return this.hidden.has(name) || !!((this.override && this.override(name)) || {}).hidden; }
+  // Builds the layers once, one Leaflet group per folder: showing, hiding or restyling a folder
+  // afterwards does not touch the others.
   render() {
-    const m = this.map;
-    if (this.layer) m.removeLayer(this.layer);
+    if (this.layers) this.layers.forEach(l => this.map.removeLayer(l));
+    this.layers = new Map(); this.index = null;
+    this.pane.style.transform = '';
     if (!this.data) return;
-    const feats = this.data.features.filter(f => !this.hidden.has(f.properties._group));
-    const many = feats.length > 1500;
-    this.layer = L.geoJSON({type: 'FeatureCollection', features: feats}, {
-      // L.geoJSON applies `style` to point markers too, so points get their own style here.
-      style: f => /Point/.test(f.geometry.type)
-        ? {radius: many ? 3.5 : 5, color: '#000', opacity: .8, weight: 1, fillColor: this.style(f.properties).color, fillOpacity: 1}
-        : this.style(f.properties),
-      pointToLayer: (f, ll) => L.circleMarker(ll),
-      onEachFeature: (f, l) => {
-        const p = f.properties;
-        l.bindPopup(() => {
-          const rows = Object.entries(p).filter(([k]) => !k.startsWith('_'));
-          return `<div class="attr-h"><b>${esc(p._name || '—')}</b><span>${esc(p._group)}</span></div>` +
-            (rows.length ? `<div class="attr"><table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table></div>` : '');
-        }, {maxWidth: 360});
-        const lab = this.labels && this.labels(p);
-        if (lab && !many) l.bindTooltip(esc(lab), {permanent: true, direction: 'right', className: 'lbl', offset: [5, 0]});
-      },
-    }).addTo(m);
+    this.many = this.data.features.length > 1500;
+    const by = new Map();
+    this.data.features.forEach(f => { const g = f.properties._group; by.has(g) ? by.get(g).push(f) : by.set(g, [f]); });
+    by.forEach((features, name) => {
+      const layer = L.geoJSON({type: 'FeatureCollection', features}, {
+        renderer: this.canvas,
+        style: f => this.featureStyle(f),
+        pointToLayer: (f, ll) => L.circleMarker(ll, {renderer: this.canvas}),
+        onEachFeature: (f, l) => { l.eachLayer && l.eachLayer(x => { x.feature = f; }); this.label(f, l); },
+      });
+      layer.on('click', e => { if (!this.measuring && !this.blocked()) this.openFeature(e.layer.feature, e.latlng); });
+      this.layers.set(name, layer);
+      if (!this.isHidden(name)) layer.addTo(this.map);
+    });
   }
-  fit() {
-    if (!this.layer) return;
+  label(f, l) {
+    const lab = this.labels && !this.many && this.labels(f.properties);
+    if (l.getTooltip && l.getTooltip()) l.unbindTooltip();
+    if (lab) l.bindTooltip(esc(lab), {permanent: true, direction: 'right', className: 'lbl', offset: [5, 0]});
+  }
+  // Applies a changed colour, width, label or visibility to one folder.
+  refresh(name) {
+    const layer = this.layers && this.layers.get(name);
+    if (!layer) return;
+    layer.setStyle(f => this.featureStyle(f));
+    layer.eachLayer(l => l.feature && this.label(l.feature, l));
+    this.visibility([name]);
+  }
+  visibility(names) {
+    let added = false;
+    names.forEach(n => {
+      const l = this.layers.get(n); if (!l) return;
+      const on = this.map.hasLayer(l), want = !this.isHidden(n);
+      if (on && !want) this.map.removeLayer(l);
+      if (!on && want) { l.addTo(this.map); added = true; }
+    });
+    // A folder shown again would cover the ones after it: put those back on top.
+    if (added) { let after = false; this.layers.forEach((l, n) => { if (after && this.map.hasLayer(l)) l.bringToFront(); after = after || names.includes(n); }); }
+  }
+  openFeature(f, ll) {
+    if (!f) return;
+    const p = f.properties, rows = Object.entries(p).filter(([k]) => !k.startsWith('_'));
+    L.popup({maxWidth: 360, autoPanPadding: [30, 60]}).setLatLng(ll).setContent(`<div class="attr-h"><b>${esc(p._name || '—')}</b><span>${esc(p._group)}</span></div>` +
+      (rows.length ? `<div class="attr"><table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table></div>` : '')).openOn(this.map);
+  }
+  // The area of the drawing, without objects lost far away from it.
+  mainBounds() {
+    const boxes = [];
+    this.layers.forEach((g, n) => this.isHidden(n) || g.eachLayer(l => {
+      const b = l.getBounds ? l.getBounds() : L.latLngBounds([l.getLatLng()]);
+      if (b.isValid()) boxes.push(b);
+    }));
+    const all = list => list.reduce((a, b) => a.extend(b), L.latLngBounds([]));
+    if (boxes.length < 20) return all(boxes);
+    const c = boxes.map(b => b.getCenter()), n = c.length, sorted = k => c.map(p => p[k]).sort((a, b) => a - b);
+    const lat = sorted('lat'), lng = sorted('lng'), q = Math.floor(n / 10);
+    const reach = 2 * Math.max(lat[n - 1 - q] - lat[q], lng[n - 1 - q] - lng[q]);
+    const near = boxes.filter((b, i) => Math.max(Math.abs(c[i].lat - lat[n >> 1]), Math.abs(c[i].lng - lng[n >> 1])) <= reach);
+    return all((n - near.length) * 20 > n ? boxes : near);
+  }
+  fit() { if (this.layers) this.fitTo(this.mainBounds()); }
+  fitTo(bounds) {
+    if (!bounds.isValid()) return;
     setTimeout(() => {
       this.map.invalidateSize();
       // Keep the data clear of the floating panel.
       const screen = this.el.parentElement, panel = screen.querySelector('.panel');
       const covered = panel && !screen.classList.contains('collapsed') && getComputedStyle(panel).position === 'absolute'
         ? panel.getBoundingClientRect().right - this.el.getBoundingClientRect().left : 0;
-      try { this.map.fitBounds(this.layer.getBounds(), {paddingTopLeft: [covered + 50, 60], paddingBottomRight: [50, 60], maxZoom: 19}); } catch (e) { /* empty */ }
+      this.map.fitBounds(bounds, {paddingTopLeft: [covered + 50, 60], paddingBottomRight: [50, 60], maxZoom: 19});
     }, 60);
   }
+
+  // ---------- layers panel
   legend() {
     this.paintSwitch();
-    const g = this.groups || [];
+    const g = (this.groups || []).filter(x => !((this.override && this.override(x.name)) || {}).hidden);
     if (!g.length) { this.legendEl.style.display = 'none'; return; }
     this.legendEl.style.display = '';
+    const filter = this.legendEl.querySelector('.lb-find')?.value || '', scroll = this.legendEl.querySelector('.lb-body')?.scrollTop || 0;
     const rows = g.map(x => {
-      const o = (this.override && this.override(x.name)) || {};
-      if (o.hidden) return '';
-      return `<label title="${esc(o.rename || x.name)}"><input type="checkbox" data-g="${esc(x.name)}" ${this.hidden.has(x.name) ? '' : 'checked'}>` +
-        `<span class="sw ${kindOf(x)}" style="--c:${o.color || x.color}"></span><span class="nm">${esc(o.rename || x.name)}</span><span class="ct">${x.count}</span></label>`;
+      const o = (this.override && this.override(x.name)) || {}, name = o.rename || x.name;
+      return `<label title="${esc(name)}"><input type="checkbox" data-g="${esc(x.name)}" ${this.hidden.has(x.name) ? '' : 'checked'}>` +
+        `<span class="sw ${kindOf(x)}" style="--c:${o.color || x.color}"></span>` +
+        ((this.icons && this.icons[x.name]) ? `<span class="li">${icon(this.icons[x.name])}</span>` : '') +
+        `<span class="nm">${esc(name)}</span>` +
+        `<button type="button" class="only" data-only="${esc(x.name)}">${esc(t('viewer.only'))}</button><span class="ct">${x.count}</span></label>`;
     }).join('');
-    this.legendEl.innerHTML = `<div class="lb-head">${icon('layers')}${esc(t('viewer.layers'))} <span>${g.length}</span></div><div class="lb-body">${rows}</div>`;
-    this.legendEl.querySelector('.lb-head').onclick = () => {
-      const c = this.legendEl.classList.toggle('collapsed'); store.set('layers_collapsed', c);
+    this.legendEl.innerHTML = `<div class="lb-head">${icon('layers')}${esc(t('viewer.layers'))} <span>${g.length}</span></div><div class="lb-in">` +
+      (g.length > 1 ? `<div class="lb-tools">${g.length > 8 ? `<input type="text" class="lb-find" placeholder="${esc(t('viewer.filter'))}" value="${esc(filter)}">` : ''}` +
+        `<button type="button" class="lb-all">${esc(t('viewer.all'))}</button><button type="button" class="lb-none">${esc(t('viewer.none'))}</button></div>` : '') +
+      `<div class="lb-body">${rows}</div></div>`;
+    const el = this.legendEl, boxes = [...el.querySelectorAll('.lb-body input')], names = boxes.map(b => b.dataset.g);
+    el.querySelector('.lb-head').onclick = () => {
+      const c = el.classList.toggle('collapsed'); store.set('layers_collapsed', c);
     };
-    this.legendEl.querySelectorAll('input').forEach(c => c.onchange = () => {
-      c.checked ? this.hidden.delete(c.dataset.g) : this.hidden.add(c.dataset.g);
-      this.render();
+    const apply = () => { boxes.forEach(b => { b.checked = !this.hidden.has(b.dataset.g); }); this.visibility(names); };
+    boxes.forEach(c => c.onchange = () => { c.checked ? this.hidden.delete(c.dataset.g) : this.hidden.add(c.dataset.g); apply(); });
+    el.querySelectorAll('.only').forEach(b => b.onclick = e => {
+      e.preventDefault();
+      names.forEach(n => n === b.dataset.only ? this.hidden.delete(n) : this.hidden.add(n)); apply();
+    });
+    // "All" and "None" act on the layers listed, so they follow the filter.
+    const listed = () => boxes.filter(b => b.closest('label').style.display !== 'none').map(b => b.dataset.g);
+    const all = el.querySelector('.lb-all'), find = el.querySelector('.lb-find');
+    if (all) {
+      all.onclick = () => { listed().forEach(n => this.hidden.delete(n)); apply(); };
+      el.querySelector('.lb-none').onclick = () => { listed().forEach(n => this.hidden.add(n)); apply(); };
+    }
+    if (find) {
+      find.oninput = () => boxes.forEach(b => { const l = b.closest('label'); l.style.display = plain(l.title).includes(plain(find.value.trim())) ? '' : 'none'; });
+      find.oninput();
+    }
+    el.querySelector('.lb-body').scrollTop = scroll;
+  }
+
+  // ---------- search: objects of the drawing, coordinates and addresses
+  makeSearch() {
+    const el = this.searchEl = document.createElement('div'); el.className = 'map-search';
+    el.innerHTML = `${icon('search')}<input type="text"><div class="ac-list"></div>`;
+    L.DomEvent.disableClickPropagation(el); L.DomEvent.disableScrollPropagation(el);
+    this.el.appendChild(el);
+    const input = el.querySelector('input'), list = el.querySelector('.ac-list');
+    let timer, seq = 0, items = [], cur = 0;
+    const go = () => { items[cur].go(); list.classList.remove('show'); };
+    const paint = () => {
+      list.innerHTML = items.map((x, i) => `<div class="${i === cur ? 'cur' : ''}" data-i="${i}">${icon(x.icon)}<span>${esc(x.title)}<small>${esc(x.sub || '')}</small></span></div>`).join('');
+      list.classList.toggle('show', items.length > 0);
+      list.querySelectorAll('[data-i]').forEach(d => { d.onmousedown = e => { e.preventDefault(); cur = +d.dataset.i; go(); }; });
+    };
+    input.oninput = () => {
+      clearTimeout(timer);
+      const q = input.value.trim(), my = ++seq;
+      items = q ? this.findObjects(q) : []; cur = 0; paint();
+      const numbers = looksLikeCoord(q);
+      if (!numbers && q.length < 4) return;
+      timer = setTimeout(async () => {
+        let more = [];
+        try {
+          if (numbers) {
+            const [lat, lon] = await parseCoord(q);
+            more = [{icon: 'crosshair', title: `${lat}, ${lon}`, sub: t('viewer.coordinate'), go: () => this.goTo(lat, lon)}];
+          } else {
+            more = (await api('geocode/suggest', {q})).places.map(p => ({icon: 'map-pin', title: p.label, sub: t('viewer.address'), go: () => this.goTo(p.lat, p.lon)}));
+          }
+        } catch (e) { /* offline, or not a coordinate */ }
+        if (my === seq && more.length) { items = numbers ? more.concat(items) : items.concat(more); paint(); }
+      }, numbers ? 150 : 500);
+    };
+    input.onfocus = input.onclick = () => list.classList.toggle('show', items.length > 0);
+    input.onkeydown = e => {
+      if (e.key === 'Escape') { e.stopPropagation(); this.openSearch(false); }
+      if (e.key === 'Enter' && items[cur]) go();
+      const d = {ArrowDown: 1, ArrowUp: -1}[e.key];
+      if (d && items.length) { e.preventDefault(); cur = (cur + d + items.length) % items.length; paint(); list.querySelector('.cur').scrollIntoView({block: 'nearest'}); }
+    };
+  }
+  openSearch(on) {
+    this.searchEl.classList.toggle('show', on); this.findBtn.classList.toggle('on', on);
+    const input = this.searchEl.querySelector('input');
+    if (on) { input.focus(); input.select(); } else { input.blur(); if (this.pin) { this.map.removeLayer(this.pin); this.pin = null; } }
+  }
+  findObjects(q) {
+    if (!this.layers) return [];
+    if (!this.index) {
+      this.index = [];
+      this.layers.forEach(g => g.eachLayer(l => {
+        const p = l.feature.properties, values = Object.entries(p).filter(([k]) => !k.startsWith('_')).map(([, v]) => plain(v));
+        this.index.push({l, name: plain(p._name), values});
+      }));
+    }
+    const s = plain(q), found = [[], [], [], []];
+    for (const x of this.index) {
+      const rank = x.name === s ? 0 : x.name.startsWith(s) ? 1 : x.name.includes(s) ? 2 : x.values.some(v => v.includes(s)) ? 3 : -1;
+      if (rank >= 0 && found[rank].length < 8) found[rank].push(x.l);
+    }
+    return found.flat().slice(0, 8).map(l => {
+      const p = l.feature.properties, hit = Object.entries(p).find(([k, v]) => !k.startsWith('_') && plain(v).includes(s));
+      return {icon: {Point: 'map-pin', LineString: 'route'}[l.feature.geometry.type] || 'layers', title: p._name || '—',
+        sub: p._group + (hit && !plain(p._name).includes(s) ? ` · ${hit[0]}: ${hit[1]}` : ''), go: () => {
+          if (this.hidden.delete(p._group)) { this.visibility([p._group]); this.legend(); }
+          const b = l.getBounds ? l.getBounds() : L.latLngBounds([l.getLatLng()]), c = b.getCenter();
+          this.map.setView(c, Math.min(19, Math.max(17, Math.min(19, this.map.getBoundsZoom(b)))), {animate: false});
+          this.mark(c); this.openFeature(l.feature, c);
+        }};
     });
   }
+  mark(ll) {
+    if (this.pin) this.map.removeLayer(this.pin);
+    this.pin = L.circleMarker(ll, {pane: 'tools', radius: 14, color: '#ff6a2b', weight: 4, fill: false, interactive: false}).addTo(this.map);
+  }
+  goTo(lat, lon) { const ll = L.latLng(lat, lon); this.map.setView(ll, Math.max(18, this.map.getZoom()), {animate: false}); this.mark(ll); }
+
+  // ---------- right click: the coordinates of the spot, ready to paste
+  menu(ll) {
+    if (this.measuring) return;
+    const el = document.createElement('div'); el.className = 'spot';
+    const row = (key, text) => {
+      const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `<span>${esc(t(key))}</span><b>${esc(text)}</b>`;
+      b.title = t('viewer.copy'); b.onclick = () => { copyText(text); this.map.closePopup(); }; el.appendChild(b);
+    };
+    row('viewer.latlon', latLonText(ll)); row('viewer.utm', utmText(ll));
+    el.insertAdjacentHTML('beforeend', `<a href="https://maps.google.com/?q=${ll.lat.toFixed(7)},${ll.lng.toFixed(7)}" target="_blank" rel="noopener">${esc(t('tools.open_maps'))} ↗</a>`);
+    L.popup({maxWidth: 320, minWidth: 250}).setLatLng(ll).setContent(el).openOn(this.map);
+  }
+
+  // ---------- measure distances and areas
+  measure(on) {
+    if (!this.ensure() || on === !!this.measuring) return;
+    const m = this.map;
+    this.el.classList.toggle('measuring', on); this.rulerBtn.classList.toggle('on', on);
+    if (!on) {
+      const s = this.measuring; this.measuring = null;
+      m.off('click', s.click); s.stopMoves(); m.off('dblclick', s.end); m.doubleClickZoom.enable();
+      m.removeLayer(s.layer); this.setHint(s.hint); return;
+    }
+    m.closePopup(); m.doubleClickZoom.disable();
+    const opt = {pane: 'tools', color: '#ff6a2b', weight: 3, interactive: false};
+    const line = L.polyline([], opt), area = L.polygon([], {...opt, weight: 0, fillOpacity: .18}), dots = L.layerGroup();
+    const s = this.measuring = {pts: [], done: false, hint: this.hint.textContent, layer: L.layerGroup([area, line, dots]).addTo(m)};
+    const paint = next => {
+      const p = next ? [...s.pts, next] : s.pts;
+      line.setLatLngs(p); area.setLatLngs(p.length > 2 ? p : []);
+      if (p.length < 2) return this.setHint(t('viewer.measure_hint'));
+      const q = toPlane(p); let len = 0, a = 0;
+      q.forEach((v, i) => { if (i) len += Math.hypot(v[0] - q[i - 1][0], v[1] - q[i - 1][1]); const w = q[(i + 1) % q.length]; a += v[0] * w[1] - w[0] * v[1]; });
+      this.setHint(t('viewer.length', {v: metric(len, 'm', 'km', 1000)}) + (p.length > 2 ? '  ·  ' + t('viewer.area', {v: metric(Math.abs(a) / 2, 'm²', 'ha', 10000)}) : '') + (s.done ? '' : '  ·  ' + t('viewer.measure_end')));
+    };
+    s.click = e => {
+      if (s.done) { s.pts = []; s.done = false; dots.clearLayers(); }
+      const last = s.pts[s.pts.length - 1];
+      // The second click of a double click lands on the same spot.
+      if (last && m.latLngToContainerPoint(last).distanceTo(m.latLngToContainerPoint(e.latlng)) < 3) return;
+      s.pts.push(e.latlng);
+      dots.addLayer(L.circleMarker(e.latlng, {...opt, radius: 4, color: '#fff', fillColor: '#ff6a2b', fillOpacity: 1, weight: 2}));
+      paint();
+    };
+    s.move = e => { if (s.pts.length && !s.done) paint(e.latlng); };
+    s.end = () => { s.done = true; paint(); };
+    m.on('click', s.click); s.stopMoves = this.onMove(s.move); m.on('dblclick', s.end);
+    paint();
+  }
+}
+
+// Text that is a coordinate rather than an address: "-16.71, -49.27", DMS or UTM.
+const looksLikeCoord = q => /^[-+\d]/.test(q) && (q.match(/\d+/g) || []).length > 1 && !/[a-z]{3}/i.test(q);
+async function parseCoord(text) {
+  const r = (await api('coord', {text, datum: settings.datum || 'sirgas2000', recent: recent(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone})).rows[0];
+  return [+r.lat, +r.lon];
 }
 
 // Address autocomplete
@@ -400,7 +759,7 @@ function autocomplete(input, list, onPick) {
   input.addEventListener('input', () => {
     clearTimeout(timer);
     const q = input.value.trim();
-    if (q.length < 4) { list.classList.remove('show'); return; }
+    if (q.length < 4 || looksLikeCoord(q)) { list.classList.remove('show'); return; }
     timer = setTimeout(async () => {
       const my = ++seq;
       try {
@@ -426,22 +785,13 @@ function remember(lat, lon) {
   store.set('recent', r.slice(0, 10));
 }
 
-async function checkConverter() {
-  try {
-    const s = await api('status');
-    $('#set-version').textContent = $('#set-version2').textContent = s.version;
-    cad.converter = s.dwg_converter;
-    rerenders.push(paintConverter); paintConverter();
-  } catch (e) { /* ignore */ }
-}
-function paintConverter() {
-  $('#cad-conv').innerHTML = cad.converter
-    ? `<span class="conv" title="${esc(t('cad.conv_ok'))}"><i></i>DWG</span>`
-    : `<a class="conv warn" href="https://www.opendesign.com/guestfiles/oda_file_converter" target="_blank" title="${esc(t('cad.conv_missing'))}"><i></i>DWG<span> · ${esc(t('cad.conv_get'))}</span></a>`;
+async function paintVersion() {
+  try { $('#set-version').textContent = $('#set-version2').textContent = (await api('status')).version; } catch (e) { /* ignore */ }
 }
 
 dropzone('cad-drop', async a => {
-  cad.file = a; cad.T0 = null; cad.res = null; resetAdjust(false); exitAdjust();
+  cad.file = a; cad.T0 = null; cad.res = null; cad.applied = false; resetAdjust(false); exitAdjust(); paintCarimbo();
+  $('#cad-skipfar').checked = false; $('#cad-far').style.display = 'none';
   $('#cad-res').classList.remove('show'); $('#cad-actions').style.display = 'none'; $('#cad-ask').style.display = 'none';
   status($('#cad-status'), 'busy', esc(t('cad.reading')));
   try {
@@ -450,7 +800,7 @@ dropzone('cad-drop', async a => {
     cad.layers = j.layers; cad.selected = new Set(j.layers.map(l => l[0]));
     paintLayers();
   } catch (e) {
-    status($('#cad-status'), 'warn', esc(e.message) + (e.code === 'DWG_CONVERTER_MISSING' ? `<br><a href="https://www.opendesign.com/guestfiles/oda_file_converter" target="_blank">${esc(t('cad.conv_get'))}</a>` : ''));
+    status($('#cad-status'), 'warn', esc(e.message));
     return;
   }
   await locate();
@@ -469,6 +819,7 @@ function cadBody(extra = {}) {
     file: cad.file,
     layers: cad.selected.size === cad.layers.length ? [] : [...cad.selected],
     skip_texts: $('#cad-skiptx').checked,
+    skip_far: $('#cad-skipfar').checked,
     datum: $('#cad-datum').value || null,
     zone: $('#cad-zone').value || null,
     south: hem === '' ? null : hem === 'S',
@@ -532,22 +883,39 @@ function handleLocate(j, userGiven) {
 function showCadResult(j, fresh) {
   cad.res = j;
   if (fresh) {
+    cad.applied = false;
     cad.T0 = j.transform; cad.base = j.geojson; cad.center = j.center; cad.centerM = j.center_m;
     resetAdjust(false);
   }
   cadView.override = null;
   cadView.show(j.geojson, j.groups, {fit: fresh});
   $('#cad-actions').style.display = '';
-  paintCarimbo();
+  paintCarimbo(); paintFar();
   offerDownload('#cad-res', j.file, false);
 }
+// Objects lost far from the drawing: offer to leave them out of the KMZ.
+function paintFar() {
+  const n = (cad.res && cad.res.far) || 0;
+  $('#cad-far').style.display = n ? '' : 'none';
+  $('#cad-far-t').textContent = t('cad.far', {n});
+}
+$('#cad-skipfar').onchange = async () => {
+  try {
+    const j = await api('cad/export', {...cadBody(), transform: cad.res.transform});
+    // After an applied adjustment, the starting point of the next one stays the same.
+    if (!cad.applied) { cad.base = j.geojson; cad.center = j.center; cad.centerM = j.center_m; }
+    showCadResult(j, false);
+  } catch (e) { toast(e.message, true); }
+};
+rerenders.push(paintFar);
 
 // The result summary, laid out like the title block (carimbo) of a drawing sheet.
 const DATUM_NAMES = {sirgas2000: 'SIRGAS 2000', sad69: 'SAD69', corregoalegre: 'Córrego Alegre'};
 const UNIT_NAMES = [[1, 'm'], [0.001, 'mm'], [0.01, 'cm'], [0.1, 'dm'], [1000, 'km'], [0.0254, 'in'], [0.3048, 'ft']];
 function unitName(tr) {
   if (tr.geographic) return '°';
-  const u = cad.unit ?? Math.hypot(tr.pre.a, tr.pre.b);
+  // What was really used; the unit declared in the drawing is often wrong.
+  const u = Math.hypot(tr.pre.a, tr.pre.b);
   const k = UNIT_NAMES.find(([f]) => Math.abs(u / f - 1) < 0.02);
   return k ? k[1] : `${u.toPrecision(4)} m`;
 }
@@ -592,12 +960,20 @@ function stopPicking() {
   if (cadView.cands) { cadView.map.removeLayer(cadView.cands); cadView.cands = null; }
 }
 cadView.ensure();
+cadView.blocked = () => cad.picking || cad.adjusting;
 cadView.map && cadView.map.on('click', e => {
+  if (cadView.measuring) return;
   if (cad.picking) { stopPicking(); locate({reference: [e.latlng.lat, e.latlng.lng]}); return; }
   if (cad.matching) onMatchClick(e.latlng);
 });
 autocomplete($('#cad-address'), $('#cad-ac'), p => { stopPicking(); locate({reference: [p.lat, p.lon]}); });
-$('#cad-address').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.value.trim()) { stopPicking(); locate({address: e.target.value.trim()}); } });
+$('#cad-address').addEventListener('keydown', async e => {
+  const q = e.target.value.trim();
+  if (e.key !== 'Enter' || !q) return;
+  stopPicking();
+  if (!looksLikeCoord(q)) return locate({address: q});
+  try { locate({reference: await parseCoord(q)}); } catch (err) { toast(err.message, true); }
+});
 $('#cad-wrong').onclick = () => { exitAdjust(); $('#cad-ask').style.display = ''; startPicking(); $('#cad-address').focus(); };
 $('#cad-rerun').onclick = () => locate();
 
@@ -605,8 +981,8 @@ $('#cad-rerun').onclick = () => locate();
 const K = () => [111320 * Math.cos(cad.center[0] * Math.PI / 180), 110540];
 const toLocal = ([lon, lat]) => { const [kx, ky] = K(); return [(lon - cad.center[1]) * kx, (lat - cad.center[0]) * ky]; };
 const toLonLat = ([x, y]) => { const [kx, ky] = K(); return [cad.center[1] + x / kx, cad.center[0] + y / ky]; };
-function adjPoint(p) {
-  const a = cad.adj, r = a.rot * Math.PI / 180, c = Math.cos(r) * a.scale, s = Math.sin(r) * a.scale;
+function adjPoint(p, a = cad.adj) {
+  const r = a.rot * Math.PI / 180, c = Math.cos(r) * a.scale, s = Math.sin(r) * a.scale;
   return [c * p[0] - s * p[1] + a.dx, s * p[0] + c * p[1] + a.dy];
 }
 function mapCoords(g, f) {
@@ -617,12 +993,47 @@ function mapCoords(g, f) {
 function previewGeo() {
   return {type: 'FeatureCollection', features: cad.base.features.map(ft => ({...ft, geometry: mapCoords(ft.geometry, c => toLonLat(adjPoint(toLocal(c))))}))};
 }
-let raf = 0;
+// While the drawing is dragged, turned or scaled, the picture already drawn is moved as a whole;
+// it is drawn again only when the hand stops.
+let raf = 0, settle = 0;
 function preview() {
   paintAdjust();
+  if (!cad.shown) cad.shown = {...cad.adj};
+  clearTimeout(settle); settle = setTimeout(redrawAdjusted, 160);
   if (raf) return;
-  raf = requestAnimationFrame(() => { raf = 0; cadView.show(previewGeo(), cad.res.groups, {fit: false}); });
+  raf = requestAnimationFrame(() => { raf = 0; if (cad.shown) cadView.pane.style.transform = shownTo(cad.adj); });
 }
+function redrawAdjusted() {
+  clearTimeout(settle); settle = 0;
+  if (!cad.base || !cad.res) return;
+  cadView.data = previewGeo(); cadView.render();
+  cad.shown = {...cad.adj}; keepStep(); paintMatch();
+}
+// The CSS transform that takes the picture drawn with `cad.shown` to another adjustment.
+function shownTo(adj) {
+  const m = cadView.map, o = m.getPixelOrigin();
+  const at = (p, a) => { const [lon, lat] = toLonLat(adjPoint(p, a)); return m.project([lat, lon]).subtract(o); };
+  const [q, r] = [cad.shown, adj].map(a => [[0, 0], [1000, 0], [0, 1000]].map(p => at(p, a)));
+  const u = q[1].subtract(q[0]), v = q[2].subtract(q[0]), U = r[1].subtract(r[0]), V = r[2].subtract(r[0]), det = u.x * v.y - v.x * u.y;
+  if (!det) return '';
+  const a = (U.x * v.y - V.x * u.y) / det, c = (V.x * u.x - U.x * v.x) / det, b = (U.y * v.y - V.y * u.y) / det, d = (V.y * u.x - U.y * v.x) / det;
+  return `matrix(${a},${b},${c},${d},${r[0].x - a * q[0].x - c * q[0].y},${r[0].y - b * q[0].x - d * q[0].y})`;
+}
+cadView.map && cadView.map.on('zoomstart', () => settle && redrawAdjusted());
+// Undo: one step each time the hand stops.
+function keepStep() {
+  const s = JSON.stringify({adj: cad.adj, pairs: cad.pairs}), h = cad.steps = cad.steps || [];
+  if (h[h.length - 1] !== s) h.push(s);
+  $('#adj-undo').disabled = h.length < 2;
+}
+function undoAdjust() {
+  if (settle) redrawAdjusted();
+  if (!cad.steps || cad.steps.length < 2) return;
+  cad.steps.pop();
+  Object.assign(cad, JSON.parse(cad.steps[cad.steps.length - 1])); cad.matching = cad.pending = null;
+  paintAdjust(); redrawAdjusted();
+}
+$('#adj-undo').onclick = undoAdjust;
 function paintAdjust() {
   const a = cad.adj;
   $('#adj-rot').value = a.rot; $('#adj-rot-n').value = +a.rot.toFixed(3); $('#adj-rot-v').textContent = a.rot.toFixed(1) + '°';
@@ -631,20 +1042,29 @@ function paintAdjust() {
 }
 function resetAdjust(redraw = true) {
   cad.adj = {dx: 0, dy: 0, rot: 0, scale: 1}; cad.pairs = []; cad.matching = null; paintMatch();
-  if (redraw && cad.base) preview(); else paintAdjust();
+  clearTimeout(settle); settle = 0;
+  if (redraw && cad.base) { paintAdjust(); redrawAdjusted(); } else { cad.shown = null; cad.steps = []; paintAdjust(); }
 }
 function enterAdjust() {
   if (!cad.base) return;
-  stopPicking();
+  stopPicking(); cadView.measure(false); cadView.map.closePopup();
   cad.adjusting = true; $('#cad-adjust').classList.add('show'); $('#cad-map').classList.add('adjusting');
   cadView.setHint(t('adj.drag_hint'));
-  preview();
+  paintAdjust(); redrawAdjusted();
 }
 function exitAdjust() {
   cad.adjusting = false; cad.matching = null; $('#cad-adjust').classList.remove('show'); $('#cad-map').classList.remove('adjusting');
   cadView.setHint(''); paintMatch();
 }
-$('#cad-adjust-btn').onclick = () => cad.adjusting ? exitAdjust() : enterAdjust();
+$('#cad-adjust-btn').onclick = () => {
+  if (!cad.adjusting) return enterAdjust();
+  if (settle) redrawAdjusted();
+  exitAdjust();
+  // Back to what the KMZ has; opening the panel again brings the adjustment back.
+  const a = cad.adj, changed = a.dx || a.dy || a.rot || a.scale !== 1;
+  cadView.data = cad.res.geojson; cadView.render(); cad.shown = null;
+  if (changed && !cad.applied) toast(t('adj.kept'));
+};
 $$('[data-nudge]').forEach(b => b.onclick = () => {
   const [x, y] = b.dataset.nudge.split(',').map(Number), step = +$('#adj-step').value;
   if (!x && !y) { cad.adj.dx = 0; cad.adj.dy = 0; } else { cad.adj.dx += x * step; cad.adj.dy += y * step; }
@@ -667,11 +1087,11 @@ document.addEventListener('keydown', e => {
   const m = cadView.map; if (!m) return;
   let start = null;
   m.on('mousedown', e => {
-    if (!cad.adjusting || cad.matching) return;
+    if (!cad.adjusting || cad.matching || cadView.measuring || (e.originalEvent && e.originalEvent.button)) return;
     start = {ll: e.latlng, dx: cad.adj.dx, dy: cad.adj.dy};
     m.dragging.disable();
   });
-  m.on('mousemove', e => {
+  cadView.onMove(e => {
     if (!start) return;
     const [kx, ky] = K();
     cad.adj.dx = start.dx + (e.latlng.lng - start.ll.lng) * kx;
@@ -679,7 +1099,7 @@ document.addEventListener('keydown', e => {
     preview();
   });
   const end = () => { if (start) { start = null; m.dragging.enable(); } };
-  m.on('mouseup', end); m.on('mouseout', end);
+  window.addEventListener('mouseup', end); window.addEventListener('blur', end);
 })();
 // match points
 function paintMatch() {
@@ -695,9 +1115,9 @@ function paintMatch() {
   if (cadView.map && cad.base && (cad.pairs.length || cad.pending)) {
     const items = [];
     cad.pairs.forEach(p => {
-      items.push(L.circleMarker(toLonLat(p.dst).reverse(), {radius: 7, color: '#10b981', weight: 3, fill: false}));
+      items.push(L.circleMarker(toLonLat(p.dst).reverse(), {pane: 'tools', interactive: false, radius: 7, color: '#10b981', weight: 3, fill: false}));
     });
-    if (cad.pending) items.push(L.circleMarker(toLonLat(adjPoint(cad.pending)).reverse(), {radius: 7, color: '#ef4444', weight: 3, fill: false}));
+    if (cad.pending) items.push(L.circleMarker(toLonLat(adjPoint(cad.pending)).reverse(), {pane: 'tools', interactive: false, radius: 7, color: '#ef4444', weight: 3, fill: false}));
     cadView.matchLayer = L.layerGroup(items).addTo(cadView.map);
   }
 }
@@ -745,6 +1165,7 @@ $('#adj-apply').onclick = e => busy(e.currentTarget, async () => {
   const A = a.scale * Math.cos(r), B = a.scale * Math.sin(r);
   const transform = {...cad.T0, adjust: {a: A, b: B, tx: cx - (A * cx - B * cy) + a.dx, ty: cy - (B * cx + A * cy) + a.dy}};
   const j = await api('cad/export', {...cadBody(), transform});
+  cad.applied = true;
   exitAdjust();
   showCadResult(j, false);
   save(j.file);
@@ -803,7 +1224,7 @@ function paintGroups() {
     else if (k === 'width' || k === 'fill_opacity') { e[k] = +el.value; const span = el.previousElementSibling.querySelector('span'); span.textContent = k === 'width' ? el.value : Math.round(el.value * 100) + '%'; }
     else if (k === 'rename') e.rename = el.value;
     else e[k] = el.value || undefined;
-    edLive();
+    edLive(g.name);
   });
 }
 function paintFieldChips() {
@@ -813,10 +1234,10 @@ function paintFieldChips() {
   $('#edit-fields').innerHTML = fields.length ? fields.map(f => `<span class="chip ${ed.drop.has(f) ? 'bad' : ''}" data-f="${esc(f)}">${esc(f)}</span>`).join('') : `<span class="muted">${esc(t('edit.no_fields'))}</span>`;
   $$('#edit-fields .chip').forEach(c => c.onclick = () => { ed.drop.has(c.dataset.f) ? ed.drop.delete(c.dataset.f) : ed.drop.add(c.dataset.f); c.classList.toggle('bad'); });
 }
-function edLive() {
-  if (ed.previewing) { ed.previewing = false; edView.show(ed.info.geojson, ed.info.groups, {fit: false}); }
+function edLive(group) {
   edView.override = g => ed.edits[g];
-  edView.render(); edView.legend(); drawLegend();
+  if (ed.previewing) { ed.previewing = false; edView.show(ed.info.geojson, ed.info.groups, {fit: false}); } else edView.refresh(group);
+  edView.legend(); drawLegend();
 }
 $('#simp').oninput = e => $('#simp-v').textContent = e.target.value + ' m';
 ['lg-on', 'lg-title', 'lg-pos'].forEach(id => document.getElementById(id).addEventListener('input', drawLegend));
@@ -883,7 +1304,7 @@ async function runEdit(download) {
     <div><span>${esc(t('edit.st_vertices'))}</span><b>${spaced(r.vertices_in)} → ${spaced(r.vertices_out)}</b></div>
     <div><span>${esc(t('edit.st_size'))}</span><b>${fmtBytes(j.size_in)} → ${fmtBytes(j.size_out)}</b></div></div>`;
   ed.previewing = true;
-  edView.override = null;
+  edView.override = null; edView.hidden.clear();
   edView.show(j.geojson, j.groups, {fit: false});
   if (download) offerDownload('#edit-res', j.file);
 }
@@ -992,6 +1413,247 @@ $('#map-go').onclick = e => busy(e.currentTarget, async () => {
   offerDownload('#map-res', j.file);
 });
 rerenders.push(() => { if (rules.length) paintRules(); });
+
+// ================================================================== Poles
+// A guided flow, one stage at a time: 1 load, 2 drop cables, 3 align to the streets,
+// 4 link the poles to the cables, 5 check and export. The panel shows the stage; the map its drawing.
+const polView = new Viewer('poles-map');
+polView.blocked = () => true; // a click on the map belongs to this flow, not to the popup
+dropzone('poles-cables', () => {});
+const POLE_SECTIONS = ['poles-s1', 'poles-s2', 'poles-s3', 'poles-s4', 'poles-s5'];
+const POLE_COLOR = {cable: '#2563eb', grey: '#9ca3af', orange: '#f97316', used: '#00c800', unused: '#ff0000'};
+const pole = {
+  stage: 1,
+  lines: [], names: [], poles: [],  // from poles/load
+  removed: new Set(), undo: [],     // stage 2: dropped cable indexes; one array per action
+  kept: [], snapped: [], streets: 0, // stage 3: the kept cables and their aligned lines (same order)
+  off: new Set(),                   // stage 3: positions in `snapped` the user dropped
+  fixing: false,                    // stage 3: 'Fix' mode, where clicks drop cables
+  verdicts: [], bare: 0,            // stage 4: poles/link result
+  overrides: new Map(),             // stage 4 and 5: manual pole flips, pole id -> used
+  anchors: new Map(),               // stage 4: wires tied to their pole, cable index -> pole id
+  anchorMode: false, anchorPending: null, // stage 4: 'Link a wire' mode, and the cable picked first
+};
+
+function poleNumber(value, maxDigits = 0) { return Number(value).toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en', {maximumFractionDigits: maxDigits}); }
+function poleKeptIndexes() { return pole.lines.map((coords, index) => index).filter(index => !pole.removed.has(index)); }
+function poleFinalLines() { return pole.snapped.filter((coords, position) => !pole.off.has(position)); }
+// Final used flag of each pole: the manual flip if there is one, else the automatic verdict.
+function poleUsedMap() {
+  const auto = new Map(pole.verdicts.map(verdict => [verdict.id, verdict.used]));
+  const usedMap = new Map();
+  pole.poles.forEach(item => usedMap.set(item.id, pole.overrides.has(item.id) ? pole.overrides.get(item.id) : !!auto.get(item.id)));
+  return usedMap;
+}
+function poleLine(coords, properties) { return {type: 'Feature', geometry: {type: 'LineString', coordinates: coords}, properties}; }
+function poleDot(item, used) {
+  return {type: 'Feature', geometry: {type: 'Point', coordinates: [item.lon, item.lat]},
+    properties: {kind: 'pole', index: item.id, _name: t('poles.pole') + ' ' + item.id, _group: t(used ? 'poles.used' : 'poles.unused'),
+      _color: used ? POLE_COLOR.used : POLE_COLOR.unused, _width: 1}};
+}
+
+// Draws the features and wires the clicks: Leaflet layers are rebuilt on every show.
+// The icon of each pole layer in the layers panel, by its translation key.
+const POLE_ICONS = {cables: 'route', removed: 'x', original: 'route', adjusted: 'move', dropped: 'x', used: 'circle-check', unused: 'x'};
+function poleShow(features, groupNames, fit) {
+  polView.icons = Object.fromEntries(Object.entries(POLE_ICONS).map(([key, ic]) => [t('poles.' + key), ic]));
+  const groups = groupNames.map(name => ({name, count: features.filter(feature => feature.properties._group === name).length, kinds: {}}));
+  polView.show({type: 'FeatureCollection', features}, groups, {fit: fit && features.length > 0});
+  if (polView.layers) polView.layers.forEach(layer => layer.on('click', event => poleClick(event.layer.feature)));
+}
+function poleDrawCables(fit) {
+  const features = pole.lines.map((coords, index) => {
+    const removed = pole.removed.has(index);
+    return poleLine(coords, {kind: 'cable', index, _name: pole.names[index] || '', _group: t(removed ? 'poles.removed' : 'poles.cables'),
+      _color: removed ? POLE_COLOR.grey : POLE_COLOR.cable, _width: 2});
+  });
+  poleShow(features, [t('poles.cables'), t('poles.removed')], fit);
+}
+function poleDrawAlign(fit) {
+  const features = pole.kept.map(index => poleLine(pole.lines[index], {kind: 'original', index, _name: pole.names[index] || '',
+    _group: t('poles.original'), _color: POLE_COLOR.grey, _width: 1.5}));
+  pole.snapped.forEach((coords, position) => {
+    const dropped = pole.off.has(position);
+    features.push(poleLine(coords, {kind: 'adjusted', index: position, _name: pole.names[pole.kept[position]] || '',
+      _group: t(dropped ? 'poles.dropped' : 'poles.adjusted'), _color: dropped ? POLE_COLOR.grey : POLE_COLOR.orange, _width: 3}));
+  });
+  poleShow(features, [t('poles.original'), t('poles.adjusted'), t('poles.dropped')], fit);
+}
+function poleDrawLinked(fit) {
+  const verify = pole.stage === 5;
+  const usedMap = poleUsedMap();
+  const features = poleFinalLines().map((coords, index) => poleLine(coords, {kind: 'cable', index, _name: '',
+    _group: t(verify ? 'poles.cables' : 'poles.adjusted'), _color: verify ? POLE_COLOR.grey : POLE_COLOR.orange,
+    _width: pole.anchorPending === index || pole.anchors.has(index) ? 5 : 2.5}));
+  pole.poles.forEach(item => features.push(poleDot(item, usedMap.get(item.id))));
+  poleShow(features, [t(verify ? 'poles.cables' : 'poles.adjusted'), t('poles.used'), t('poles.unused')], fit);
+}
+
+// Redraws the stage. `fit` frames the drawing; clicks pass false so the view stays where it is.
+function poleRefresh(fit) {
+  if (pole.lines.length) {
+    if (pole.stage <= 2) poleDrawCables(fit);
+    else if (pole.stage === 3) poleDrawAlign(fit);
+    else if (pole.snapped.length) poleDrawLinked(fit);
+  }
+  poleInfo();
+}
+function poleInfo() {
+  const stage = pole.stage;
+  let text = '';
+  if (stage === 1 && pole.lines.length) text = t('poles.info_loaded', {cables: poleNumber(pole.lines.length), poles: poleNumber(pole.poles.length)});
+  if (stage === 2) text = t('poles.info_cables', {kept: poleNumber(poleKeptIndexes().length), removed: poleNumber(pole.removed.size)});
+  if (stage === 3) text = t('poles.info_streets', {streets: poleNumber(pole.streets), dropped: poleNumber(pole.off.size)});
+  if (stage === 4 && pole.anchorMode) {
+    text = pole.anchorPending != null ? t('poles.anchor_pending') : t('poles.anchor_on', {linked: poleNumber(pole.anchors.size)});
+  } else if (stage >= 4 && pole.verdicts.length) {
+    const usedMap = poleUsedMap();
+    const used = [...usedMap.values()].filter(Boolean).length;
+    text = t('poles.info_link', {used: poleNumber(used), unused: poleNumber(usedMap.size - used), bare: poleNumber(pole.bare)});
+  }
+  $('#poles-info').textContent = text;
+  $$('#poles-steps li').forEach((item, position) => {
+    item.querySelector('.n').classList.toggle('y', position + 1 <= stage);
+    if (position + 1 === stage) item.setAttribute('aria-current', 'step');
+    else item.removeAttribute('aria-current');
+  });
+  $('#poles-fix').classList.toggle('on', pole.fixing);
+  $('#poles-anchor').classList.toggle('on', pole.anchorMode);
+}
+function poleGo(stage) {
+  pole.stage = stage;
+  if (stage !== 3) pole.fixing = false;
+  if (stage !== 4) { pole.anchorMode = false; pole.anchorPending = null; }
+  POLE_SECTIONS.forEach((id, position) => { $('#' + id).style.display = position + 1 === stage ? '' : 'none'; });
+  poleRefresh(true);
+}
+
+// Clicks on the map, by what was clicked and the stage.
+function poleClick(feature) {
+  if (!feature) return;
+  const kind = feature.properties.kind, index = feature.properties.index;
+  if (pole.stage === 2 && kind === 'cable') {
+    if (pole.removed.has(index)) pole.removed.delete(index);
+    else { pole.removed.add(index); pole.undo.push([index]); }
+    return poleRefresh(false);
+  }
+  if (pole.stage === 3 && pole.fixing && kind === 'adjusted') {
+    // The cable indexes change when a cable is dropped: the links made so far no longer apply.
+    pole.anchors.clear(); pole.anchorPending = null;
+    if (pole.off.has(index)) pole.off.delete(index); else pole.off.add(index);
+    return poleRefresh(false);
+  }
+  if (pole.stage === 4 && pole.anchorMode) {
+    // A wire is picked, then the pole it hangs from. Picking a linked wire again unlinks it.
+    if (kind === 'cable') {
+      if (pole.anchors.has(index)) pole.anchors.delete(index);
+      else pole.anchorPending = pole.anchorPending === index ? null : index;
+      return poleRefresh(false);
+    }
+    if (kind === 'pole' && pole.anchorPending != null) {
+      pole.anchors.set(pole.anchorPending, index);
+      pole.anchorPending = null;
+      return poleRefresh(false);
+    }
+    return;
+  }
+  if ((pole.stage === 4 || pole.stage === 5) && kind === 'pole') {
+    pole.overrides.set(index, !poleUsedMap().get(index));
+    poleRefresh(false);
+  }
+}
+async function poleSnap(offset) {
+  const kept = poleKeptIndexes();
+  const j = await api('poles/snap', {lines: kept.map(index => pole.lines[index]), offset_m: offset});
+  Object.assign(pole, {kept, snapped: j.lines, streets: j.streets, off: new Set(), fixing: false, verdicts: [], bare: 0, overrides: new Map(),
+    anchors: new Map(), anchorMode: false, anchorPending: null});
+}
+
+// Stage 1: load
+// The load request stays open until the poles are read, so the bar asks the server how far it got.
+function showPoleProgress() {
+  const bar = $('#poles-progress'), text = $('#poles-progress-text'), pct = $('#poles-progress-pct'), fill = $('#poles-progress-fill');
+  let stopped = false;
+  const tick = async () => {
+    let p;
+    try { p = await api('poles/progress', {}); } catch (e) { return; }
+    if (stopped) return;
+    text.textContent = p.stage ? t('poles.progress.' + p.stage) : t('poles.progress.start');
+    if (p.total > 0) {
+      const share = Math.min(1, p.done / p.total);
+      fill.classList.remove('indet'); fill.style.width = (share * 100).toFixed(1) + '%';
+      pct.textContent = Math.floor(share * 100) + '%';
+    } else {
+      fill.classList.add('indet'); fill.style.width = ''; pct.textContent = '';
+    }
+  };
+  bar.hidden = false;
+  tick();
+  const timer = setInterval(tick, 300);
+  return () => {
+    stopped = true; clearInterval(timer); bar.hidden = true;
+    fill.classList.remove('indet'); fill.style.width = '0%'; pct.textContent = '';
+  };
+}
+
+$('#poles-load').onclick = click => busy(click.currentTarget, async () => {
+  if (!files['poles-cables']) throw new Error(t('err.NO_FILE'));
+  const stop = showPoleProgress();
+  let j;
+  try { j = await api('poles/load', {cables: files['poles-cables']}); } finally { stop(); }
+  Object.assign(pole, {lines: j.lines, names: j.names || [], poles: j.poles, removed: new Set(), undo: [], kept: [], snapped: [],
+    streets: 0, off: new Set(), fixing: false, verdicts: [], bare: 0, overrides: new Map(),
+    anchors: new Map(), anchorMode: false, anchorPending: null});
+  poleGo(2);
+});
+// Stage 2: cables to remove
+$('#poles-filter-go').onclick = () => {
+  const prefix = $('#poles-filter').value.trim().toLowerCase();
+  if (!prefix) return;
+  const hits = poleKeptIndexes().filter(index => String(pole.names[index] || '').toLowerCase().startsWith(prefix));
+  if (!hits.length) return toast(t('poles.no_match'), true);
+  hits.forEach(index => pole.removed.add(index));
+  pole.undo.push(hits);
+  poleRefresh(false);
+};
+$('#poles-undo').onclick = () => {
+  const batch = pole.undo.pop();
+  if (!batch) return;
+  batch.forEach(index => pole.removed.delete(index));
+  poleRefresh(false);
+};
+$('#poles-s2-back').onclick = () => poleGo(1);
+$('#poles-align').onclick = click => busy(click.currentTarget, async () => { await poleSnap(null); poleGo(3); });
+// Stage 3: check the aligned cables
+$('#poles-fix').onclick = () => { pole.fixing = !pole.fixing; poleRefresh(false); };
+$('#poles-center').onclick = click => busy(click.currentTarget, async () => { await poleSnap(0); poleRefresh(true); });
+$('#poles-s3-back').onclick = () => poleGo(2);
+$('#poles-ok').onclick = () => poleGo(4);
+// Stage 4: link the poles
+$('#poles-s4-back').onclick = () => poleGo(3);
+$('#poles-anchor').onclick = () => {
+  pole.anchorMode = !pole.anchorMode; pole.anchorPending = null;
+  poleRefresh(false);
+};
+$('#poles-link').onclick = click => busy(click.currentTarget, async () => {
+  const anchors = [...pole.anchors].map(([cable, id]) => ({cable, pole: id}));
+  const j = await api('poles/link', {lines: poleFinalLines(), poles: pole.poles, anchors,
+    reach_m: Number($('#poles-tol').value) || 30});
+  Object.assign(pole, {verdicts: j.verdicts, bare: j.bare_m, overrides: new Map()});
+  poleRefresh(true);
+});
+$('#poles-confirm').onclick = () => {
+  if (!pole.verdicts.length) return toast(t('poles.need_link'), true);
+  poleGo(5);
+};
+// Stage 5: verify and export
+$('#poles-s5-back').onclick = () => poleGo(4);
+$('#poles-export').onclick = click => busy(click.currentTarget, async () => {
+  const usedMap = poleUsedMap();
+  const verdicts = pole.verdicts.map(verdict => ({id: verdict.id, used: usedMap.get(verdict.id) ?? false, cable_distance_m: verdict.cable_distance_m}));
+  const j = await api('poles/export', {poles: pole.poles, verdicts});
+  offerDownload('#poles-res', j.file);
+});
 
 // ================================================================== Presentations
 let placeholders = [], columns = [];
@@ -1124,19 +1786,21 @@ function paintSettings() {
     const on = b.dataset.v === settings[g.id.slice(4)];
     b.classList.toggle('on', on); b.setAttribute('aria-checked', on);
   }));
-  $('#set-saved-n').textContent = t('set.saved_n', {n: store.get('recent', []).length});
-  $('#set-clear').disabled = !store.get('recent', []).length;
+  const saved = store.get('recent', []).length, opened = store.get('files', []).length;
+  $('#set-saved-n').textContent = t('set.saved_n', {n: saved}) + (opened ? ' · ' + t('set.files_n', {n: opened}) : '');
+  $('#set-clear').disabled = !saved && !opened;
 }
 $$('#settings select').forEach(el => el.onchange = () => setSetting(el.id.slice(4), el.value));
 $$('#settings .switch input').forEach(el => el.onchange = () => setSetting(el.id.slice(4), el.checked));
 $$('#settings .seg button').forEach(b => { b.setAttribute('role', 'radio'); b.onclick = () => setSetting(b.parentElement.id.slice(4), b.dataset.v); });
 $('#set-clear').onclick = () => {
-  try { localStorage.removeItem('projetista.recent'); } catch (e) { /* private mode */ }
+  ['recent', 'files'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
+  $$('.drop').forEach(d => d._recent && d._recent());
   paintSettings(); toast(t('set.cleared'));
 };
 $('#set-reset').onclick = () => {
   if (!confirm(t('set.reset_confirm'))) return;
-  ['settings', 'recent', 'layers_collapsed'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
+  ['settings', 'recent', 'files', 'layers_collapsed'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
   location.reload();
 };
 const settingsOpen = () => document.documentElement.classList.contains('settings-open');
@@ -1159,7 +1823,37 @@ $$('.panel-toggle').forEach(b => b.onclick = () => {
   setTimeout(() => Object.values(viewers).forEach(v => v.map && v.map.invalidateSize()), 320);
 });
 
+// ------------------------------------------------------------------ keyboard
+const OPENS = {cad: 'cad-drop', edit: 'edit-drop', map: 'map-drop', poles: 'poles-cables', ppt: 'ppt-template'};
+const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go'};
+$$('[data-open]').forEach(b => b.onclick = () => document.getElementById(b.dataset.open).click());
+document.addEventListener('keydown', e => {
+  if (settingsOpen() || e.altKey) return;
+  const screen = current(), view = Object.values(viewers).find(v => v.map && v.el.closest('.screen').id === screen && v.el.offsetParent);
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) && !/^(checkbox|radio|range|color)$/.test(document.activeElement.type);
+  const key = e.key.toLowerCase();
+  let run = null;
+  if (e.ctrlKey || e.metaKey) {
+    if (key === 'o' && OPENS[screen]) run = () => document.getElementById(OPENS[screen]).click();
+    else if (key === 's') run = () => {
+      if (screen !== 'cad') return SAVES[screen] && $(SAVES[screen]).click();
+      if (cad.adjusting) $('#adj-apply').click(); else if (cad.res) save(cad.res.file);
+    };
+    else if (key === 'f' && view) run = () => view.openSearch(true);
+    else if (key === 'z' && screen === 'cad' && cad.adjusting && !typing) run = undoAdjust;
+    else if (/^[1-6]$/.test(key)) run = () => show($$('nav button')[key - 1].dataset.t);
+  } else if (view && key === 'escape') {
+    if (view.measuring) run = () => view.measure(false);
+    else if (screen === 'cad' && cad.matching) run = () => { cad.matching = cad.pending = null; paintMatch(); };
+  } else if (view && !typing) {
+    if (key === 'f') run = () => view.fit();
+    if (key === 'm') run = () => view.measure(!view.measuring);
+    if (key === 'enter' && view.measuring) run = view.measuring.end;
+  }
+  if (run) { e.preventDefault(); if (!e.repeat || key === 'z') run(); }
+});
+
 applyDrawingDefaults();
 paintIcons();
 applyI18n();
-checkConverter();
+paintVersion();

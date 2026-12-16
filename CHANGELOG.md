@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.2
+
+### Added
+- **Each cable is followed pole by pole.** The used poles are the chain that goes with the cable from end to end, on one side of the street, even when the cable is drawn metres away from them. Link a wire to a pole to choose the side.
+- **Poles from the BDGD, with no extra file.** Load the cables KMZ and Projetista finds the municipalities the cables cross and the distributor that serves them, from the ANEEL map of distributors. It reads only the pole table of that distributor's BDGD (about 170 MB, once; then kept in the cache folder), and keeps the poles in the cables' area. Tested with Cemig (Itaúna, MG) and EDP SP (São José dos Campos, SP).
+- **Native DWG reader**, written in Rust: AutoCAD R13 to 2018 and later open with nothing else to install. It reads geometry, layers, blocks and attributes (dynamic blocks by their original name), texts, units and the geographic location.
+- **Search on the map** (Ctrl+F): objects of the drawing by name or attribute, coordinates and addresses.
+- **Measure** distances and areas on the map (M).
+- **Right click** on the map copies the coordinates of the spot as lat/lon or UTM.
+- **Layers panel:** show one layer alone, show or hide all, and filter by name.
+- **Stray objects:** when a few objects are far from the drawing, the map ignores them when zooming, and one click leaves them out of the KMZ.
+- *Where is this project?* also takes coordinates (lat, long, DMS or UTM), not only an address.
+- **Undo** (Ctrl+Z) while adjusting the position.
+- Keyboard shortcuts to open, save, zoom and switch tools, listed in Settings. The desktop app lists the recent files.
+
+### Fixed
+- **DWG files no longer ask for the ODA File Converter.** They are read by Projetista itself.
+- **Zooming in to the streets** no longer shows grey "Map data not yet available" squares: the photo of a farther zoom is enlarged until a sharper one arrives, or for good where there is none.
+- **Zooming in fast** no longer leaves the street names of the old zoom across the screen as giant blurred letters, and the new ones arrive sooner. The light map stays sharp at street level.
+- **Transparency no longer slows the app down.** The panels keep the glass look without blurring the map again for every frame.
+- **Adjusting the position** of large drawings is fluid, follows the pointer exactly, and no longer stops when the pointer crosses an object.
+- Showing, hiding or restyling a layer no longer rebuilds the whole drawing. Folders hidden in the KMZ editor disappear from the map at once.
+- **DXF:** old-style polylines no longer start at 0,0; arcs inside polylines, splines, ellipses and mirrored objects are drawn right; paper space and invisible objects are left out.
+- **Quantity takeoff:** drawings in UTM metres that declare millimetres are measured in metres.
+
+### Changed
+- **Poles:** the UTM zone used to measure the cables is worked out from where they are; the field is gone.
+- The base-map switch moved to the bottom-right corner, above the coordinates.
+
 ## 0.5.1
 
 ### Changed

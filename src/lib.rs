@@ -4,7 +4,10 @@
 //! The library holds every tool. The `projetista` command line and the desktop
 //! app (`app/`) are thin front ends over it.
 
+pub mod bdgd;
 pub mod cad;
+mod curves;
+pub mod dwg;
 pub mod geo;
 pub mod georef;
 pub mod kml;
@@ -12,5 +15,10 @@ pub mod kmz;
 pub mod locate;
 pub mod mapper;
 pub mod ops;
+pub mod osm;
+pub mod pole_kmz;
+pub mod poles;
 pub mod pptx;
+pub mod snap;
+pub mod span;
 pub mod ui;
