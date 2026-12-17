@@ -58,6 +58,7 @@ jobs:
           ./target/debug/projetista ui --no-browser &
           sleep 2
           node tests/e2e/ui.js http://127.0.0.1:7878 screenshots
+          node tests/e2e/poles.js http://127.0.0.1:7878 screenshots
       - uses: actions/upload-artifact@v4
         if: always()
         with:

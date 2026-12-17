@@ -63,11 +63,13 @@ mod tests {
                 id: "P1".into(),
                 lon: -46.6,
                 lat: -23.5,
+                municipality: 0,
             },
             Pole {
                 id: "P2".into(),
                 lon: -46.59,
                 lat: -23.51,
+                municipality: 0,
             },
         ];
         let verdicts = vec![
@@ -150,16 +152,19 @@ mod tests {
                 id: "P1".into(),
                 lon: -46.6,
                 lat: -23.5,
+                municipality: 0,
             },
             Pole {
                 id: "P2".into(),
                 lon: -46.59,
                 lat: -23.51,
+                municipality: 0,
             },
             Pole {
                 id: "P3".into(),
                 lon: -46.58,
                 lat: -23.52,
+                municipality: 0,
             },
         ];
         let verdicts = vec![

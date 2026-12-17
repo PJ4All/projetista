@@ -6,6 +6,7 @@
 
 pub mod bdgd;
 pub mod cad;
+pub mod cities;
 mod curves;
 pub mod dwg;
 pub mod geo;

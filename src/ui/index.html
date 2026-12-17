@@ -689,6 +689,12 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
     </div>
 
     <div class="sec" id="poles-s2" style="display:none">
+      <div id="poles-cities" hidden style="margin-bottom:14px">
+        <div class="sec-title" style="display:flex;justify-content:space-between;align-items:center"><span data-i18n="poles.cities">Cities</span>
+          <button class="btn sm sec" id="poles-cities-all"><span data-i18n="poles.cities_all">All</span></button></div>
+        <p class="muted" data-i18n="poles.cities_hint">The cables pass through more than one city. Keep only the ones you want: the poles of the others are left out and the cables are cut at the city limits.</p>
+        <div id="poles-cities-list"></div>
+      </div>
       <p class="muted" data-i18n="poles.s2_hint">Click a cable on the map to drop it. Dropped cables are grey.</p>
       <label class="f" data-i18n="poles.filter">Remove cables whose name starts with</label>
       <div class="actions">
@@ -700,6 +706,7 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
         <button class="btn sm" id="poles-s2-back"><span data-i18n="poles.back">Back</span></button>
         <button class="btn block" id="poles-align"><i data-icon="sparkles"></i><span data-i18n="poles.align">Align to streets</span></button>
       </div>
+      <button class="btn sec block" id="poles-asis" style="margin-top:8px"><i data-icon="route"></i><span data-i18n="poles.as_is">Keep as drawn (do not align)</span></button>
     </div>
 
     <div class="sec" id="poles-s3" style="display:none">
@@ -709,6 +716,7 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
         <button class="btn sm" id="poles-center"><span data-i18n="poles.center">Center</span></button>
         <button class="btn sm" id="poles-s3-back"><span data-i18n="poles.back">Back</span></button>
       </div>
+      <button class="btn sec block" id="poles-revert-all" style="margin-top:8px"><i data-icon="undo-2"></i><span data-i18n="poles.revert_all">All as drawn</span></button>
       <button class="btn block" id="poles-ok" style="margin-top:12px"><i data-icon="check"></i><span data-i18n="poles.ok">Looks right</span></button>
     </div>
 

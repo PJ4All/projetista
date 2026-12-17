@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3
+
+### Added
+- **Poles: choose the cities.** When the cables pass through more than one city, the *Cables* step lists them with their number of poles. Untick a city and its poles are left out, and the cables are cut at its limits; for example, keep the poles of Nova Serrana and leave out those of Divinópolis along a backbone that crosses both. *All* brings everything back. The city names and limits come from IBGE and are kept in the cache.
+- **Poles: aligning is optional, cable by cable.** In the *Align* step, a click on a cable keeps it as drawn (blue), for stretches through hills or woods where there is no street to follow; another click aligns it again. *All as drawn* and *Align all* switch every cable, and *Center* keeps the choices. *Keep as drawn (do not align)* skips the alignment altogether.
+
 ## 0.5.2
 
 ### Added

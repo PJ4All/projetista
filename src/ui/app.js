@@ -550,7 +550,7 @@ class Viewer {
   // The area of the drawing, without objects lost far away from it.
   mainBounds() {
     const boxes = [];
-    this.layers.forEach((g, n) => this.isHidden(n) || g.eachLayer(l => {
+    this.layers.forEach((g, n) => this.isHidden(n) || this.noFit?.has(n) || g.eachLayer(l => {
       const b = l.getBounds ? l.getBounds() : L.latLngBounds([l.getLatLng()]);
       if (b.isValid()) boxes.push(b);
     }));
@@ -1424,10 +1424,14 @@ const POLE_SECTIONS = ['poles-s1', 'poles-s2', 'poles-s3', 'poles-s4', 'poles-s5
 const POLE_COLOR = {cable: '#2563eb', grey: '#9ca3af', orange: '#f97316', used: '#00c800', unused: '#ff0000'};
 const pole = {
   stage: 1,
-  lines: [], names: [], poles: [],  // from poles/load
+  all: {lines: [], names: [], poles: []}, // from poles/load, before the towns are chosen
+  cities: [], chosen: new Set(),    // towns the poles are in, and the ones kept (IBGE codes)
+  lines: [], names: [], poles: [],  // the cables and poles of the kept towns
   removed: new Set(), undo: [],     // stage 2: dropped cable indexes; one array per action
   kept: [], snapped: [], streets: 0, // stage 3: the kept cables and their aligned lines (same order)
   off: new Set(),                   // stage 3: positions in `snapped` the user dropped
+  asDrawn: new Set(),               // stage 3: positions kept as drawn instead of aligned
+  aligned: false,                   // stage 3: false when the cables were kept as drawn, unaligned
   fixing: false,                    // stage 3: 'Fix' mode, where clicks drop cables
   verdicts: [], bare: 0,            // stage 4: poles/link result
   overrides: new Map(),             // stage 4 and 5: manual pole flips, pole id -> used
@@ -1437,7 +1441,8 @@ const pole = {
 
 function poleNumber(value, maxDigits = 0) { return Number(value).toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en', {maximumFractionDigits: maxDigits}); }
 function poleKeptIndexes() { return pole.lines.map((coords, index) => index).filter(index => !pole.removed.has(index)); }
-function poleFinalLines() { return pole.snapped.filter((coords, position) => !pole.off.has(position)); }
+function poleAt(position) { return pole.asDrawn.has(position) ? pole.lines[pole.kept[position]] : pole.snapped[position]; }
+function poleFinalLines() { return pole.snapped.map((coords, position) => poleAt(position)).filter((coords, position) => !pole.off.has(position)); }
 // Final used flag of each pole: the manual flip if there is one, else the automatic verdict.
 function poleUsedMap() {
   const auto = new Map(pole.verdicts.map(verdict => [verdict.id, verdict.used]));
@@ -1454,30 +1459,51 @@ function poleDot(item, used) {
 
 // Draws the features and wires the clicks: Leaflet layers are rebuilt on every show.
 // The icon of each pole layer in the layers panel, by its translation key.
-const POLE_ICONS = {cables: 'route', removed: 'x', original: 'route', adjusted: 'move', dropped: 'x', used: 'circle-check', unused: 'x'};
+const POLE_ICONS = {cables: 'route', removed: 'x', original: 'route', adjusted: 'move', as_drawn: 'route', dropped: 'x', used: 'circle-check', unused: 'x', cities: 'map'};
 function poleShow(features, groupNames, fit) {
   polView.icons = Object.fromEntries(Object.entries(POLE_ICONS).map(([key, ic]) => [t('poles.' + key), ic]));
+  polView.noFit = new Set([t('poles.cities')]);
   const groups = groupNames.map(name => ({name, count: features.filter(feature => feature.properties._group === name).length, kinds: {}}));
   polView.show({type: 'FeatureCollection', features}, groups, {fit: fit && features.length > 0});
   if (polView.layers) polView.layers.forEach(layer => layer.on('click', event => poleClick(event.layer.feature)));
 }
+const POLE_CITY = '#8b5cf6';
+function poleCityFeatures() {
+  if (pole.cities.length < 2) return [];
+  return pole.cities.filter(city => city.outline.length).map(city => {
+    const kept = pole.chosen.has(city.code);
+    return {type: 'Feature', geometry: {type: 'Polygon', coordinates: city.outline},
+      properties: {kind: 'city', index: city.code, _name: city.name + (city.uf ? ' - ' + city.uf : ''), _group: t('poles.cities'),
+        _color: kept ? POLE_CITY : POLE_COLOR.grey, _width: kept ? 2 : 1, _fill_opacity: kept ? .07 : 0}};
+  });
+}
 function poleDrawCables(fit) {
-  const features = pole.lines.map((coords, index) => {
+  const features = poleCityFeatures();
+  features.push(...pole.lines.map((coords, index) => {
     const removed = pole.removed.has(index);
     return poleLine(coords, {kind: 'cable', index, _name: pole.names[index] || '', _group: t(removed ? 'poles.removed' : 'poles.cables'),
       _color: removed ? POLE_COLOR.grey : POLE_COLOR.cable, _width: 2});
-  });
-  poleShow(features, [t('poles.cables'), t('poles.removed')], fit);
+  }));
+  poleShow(features, [t('poles.cables'), t('poles.removed'), ...(pole.cities.length > 1 ? [t('poles.cities')] : [])], fit);
 }
+// A cable kept as drawn shows only its original line, in blue; an aligned one the grey original
+// under the orange aligned line. A click on either switches it.
 function poleDrawAlign(fit) {
-  const features = pole.kept.map(index => poleLine(pole.lines[index], {kind: 'original', index, _name: pole.names[index] || '',
-    _group: t('poles.original'), _color: POLE_COLOR.grey, _width: 1.5}));
-  pole.snapped.forEach((coords, position) => {
-    const dropped = pole.off.has(position);
-    features.push(poleLine(coords, {kind: 'adjusted', index: position, _name: pole.names[pole.kept[position]] || '',
-      _group: t(dropped ? 'poles.dropped' : 'poles.adjusted'), _color: dropped ? POLE_COLOR.grey : POLE_COLOR.orange, _width: 3}));
+  const features = [];
+  pole.kept.forEach((index, position) => {
+    if (pole.asDrawn.has(position) || pole.off.has(position)) return;
+    features.push(poleLine(pole.lines[index], {kind: 'original', index: position, _name: pole.names[index] || '',
+      _group: t('poles.original'), _color: POLE_COLOR.grey, _width: 1.5}));
   });
-  poleShow(features, [t('poles.original'), t('poles.adjusted'), t('poles.dropped')], fit);
+  pole.kept.forEach((index, position) => {
+    const dropped = pole.off.has(position), asDrawn = pole.asDrawn.has(position);
+    const group = dropped ? 'poles.dropped' : asDrawn ? 'poles.as_drawn' : 'poles.adjusted';
+    features.push(poleLine(poleAt(position), {kind: 'adjusted', index: position, _name: pole.names[index] || '', _group: t(group),
+      _color: dropped ? POLE_COLOR.grey : asDrawn ? POLE_COLOR.cable : POLE_COLOR.orange, _width: 3}));
+  });
+  poleShow(features, [t('poles.original'), t('poles.adjusted'), t('poles.as_drawn'), t('poles.dropped')], fit);
+  const all = pole.kept.length > 0 && pole.kept.every((index, position) => pole.asDrawn.has(position) || pole.off.has(position));
+  $('#poles-revert-all span').textContent = t(all ? 'poles.align_all' : 'poles.revert_all');
 }
 function poleDrawLinked(fit) {
   const verify = pole.stage === 5;
@@ -1502,8 +1528,10 @@ function poleInfo() {
   const stage = pole.stage;
   let text = '';
   if (stage === 1 && pole.lines.length) text = t('poles.info_loaded', {cables: poleNumber(pole.lines.length), poles: poleNumber(pole.poles.length)});
-  if (stage === 2) text = t('poles.info_cables', {kept: poleNumber(poleKeptIndexes().length), removed: poleNumber(pole.removed.size)});
-  if (stage === 3) text = t('poles.info_streets', {streets: poleNumber(pole.streets), dropped: poleNumber(pole.off.size)});
+  if (stage === 2) text = t('poles.info_cables', {kept: poleNumber(poleKeptIndexes().length), removed: poleNumber(pole.removed.size)}) +
+    (pole.cities.length > 1 ? ' · ' + t('poles.info_poles', {poles: poleNumber(pole.poles.length)}) : '');
+  if (stage === 3) text = t('poles.info_streets', {streets: poleNumber(pole.streets), dropped: poleNumber(pole.off.size)}) +
+    ' · ' + t('poles.info_as_drawn', {n: poleNumber(pole.asDrawn.size)});
   if (stage === 4 && pole.anchorMode) {
     text = pole.anchorPending != null ? t('poles.anchor_pending') : t('poles.anchor_on', {linked: poleNumber(pole.anchors.size)});
   } else if (stage >= 4 && pole.verdicts.length) {
@@ -1543,6 +1571,11 @@ function poleClick(feature) {
     if (pole.off.has(index)) pole.off.delete(index); else pole.off.add(index);
     return poleRefresh(false);
   }
+  if (pole.stage === 3 && !pole.fixing && (kind === 'adjusted' || kind === 'original') && !pole.off.has(index)) {
+    // Through hills or woods there is no street to follow: that cable stays as it was drawn.
+    if (pole.asDrawn.has(index)) pole.asDrawn.delete(index); else pole.asDrawn.add(index);
+    return poleRefresh(false);
+  }
   if (pole.stage === 4 && pole.anchorMode) {
     // A wire is picked, then the pole it hangs from. Picking a linked wire again unlinks it.
     if (kind === 'cable') {
@@ -1565,8 +1598,50 @@ function poleClick(feature) {
 async function poleSnap(offset) {
   const kept = poleKeptIndexes();
   const j = await api('poles/snap', {lines: kept.map(index => pole.lines[index]), offset_m: offset});
-  Object.assign(pole, {kept, snapped: j.lines, streets: j.streets, off: new Set(), fixing: false, verdicts: [], bare: 0, overrides: new Map(),
+  // Centring again keeps the cables kept as drawn or dropped; new cables start over.
+  const same = kept.length === pole.kept.length && kept.every((index, position) => pole.kept[position] === index);
+  Object.assign(pole, {kept, snapped: j.lines, streets: j.streets, aligned: true, fixing: false, verdicts: [], bare: 0, overrides: new Map(),
+    off: same ? pole.off : new Set(), asDrawn: same && pole.aligned ? pole.asDrawn : new Set(),
     anchors: new Map(), anchorMode: false, anchorPending: null});
+}
+// Skips aligning: every cable stays as drawn.
+function poleKeepAsDrawn() {
+  const kept = poleKeptIndexes();
+  Object.assign(pole, {kept, snapped: kept.map(index => pole.lines[index]), streets: 0, aligned: false, off: new Set(),
+    asDrawn: new Set(kept.map((index, position) => position)), fixing: false, verdicts: [], bare: 0, overrides: new Map(),
+    anchors: new Map(), anchorMode: false, anchorPending: null});
+}
+
+// The towns: only the poles in the kept towns, and the cables cut at their limits.
+function poleCitiesList() {
+  const box = $('#poles-cities');
+  box.hidden = pole.cities.length < 2;
+  if (box.hidden) return;
+  $('#poles-cities-list').innerHTML = pole.cities.map(city =>
+    `<label class="check"><input type="checkbox" data-city="${city.code}" ${pole.chosen.has(city.code) ? 'checked' : ''}>` +
+    `<span>${esc(city.name)}${city.uf ? ' - ' + esc(city.uf) : ''} <span class="muted">· ${esc(t('poles.city_poles', {n: poleNumber(city.poles)}))}</span></span></label>`).join('');
+  $$('#poles-cities-list input').forEach(input => input.onchange = () => {
+    const code = Number(input.dataset.city), chosen = new Set(pole.chosen);
+    if (input.checked) chosen.add(code); else chosen.delete(code);
+    poleChooseCities(chosen);
+  });
+}
+async function poleChooseCities(chosen) {
+  if (!chosen.size) { toast(t('err.NO_CITY'), true); return poleCitiesList(); }
+  const all = pole.cities.every(city => chosen.has(city.code));
+  let lines = pole.all.lines, names = pole.all.names;
+  if (!all) {
+    try {
+      const j = await api('poles/clip', {lines: pole.all.lines, cities: [...chosen]});
+      lines = j.pieces.map(piece => piece.coords);
+      names = j.pieces.map(piece => pole.all.names[piece.source] || '');
+    } catch (e) { toast(e.message, true); return poleCitiesList(); }
+  }
+  const poles = all ? pole.all.poles : pole.all.poles.filter(item => chosen.has(item.mun));
+  Object.assign(pole, {chosen, lines, names, poles, removed: new Set(), undo: [], kept: [], snapped: [], off: new Set(), asDrawn: new Set(),
+    verdicts: [], bare: 0, overrides: new Map(), anchors: new Map()});
+  poleCitiesList();
+  poleRefresh(true);
 }
 
 // Stage 1: load
@@ -1601,9 +1676,12 @@ $('#poles-load').onclick = click => busy(click.currentTarget, async () => {
   const stop = showPoleProgress();
   let j;
   try { j = await api('poles/load', {cables: files['poles-cables']}); } finally { stop(); }
-  Object.assign(pole, {lines: j.lines, names: j.names || [], poles: j.poles, removed: new Set(), undo: [], kept: [], snapped: [],
-    streets: 0, off: new Set(), fixing: false, verdicts: [], bare: 0, overrides: new Map(),
+  const cities = j.cities || [];
+  Object.assign(pole, {all: {lines: j.lines, names: j.names || [], poles: j.poles}, cities, chosen: new Set(cities.map(city => city.code)),
+    lines: j.lines, names: j.names || [], poles: j.poles, removed: new Set(), undo: [], kept: [], snapped: [],
+    streets: 0, off: new Set(), asDrawn: new Set(), aligned: false, fixing: false, verdicts: [], bare: 0, overrides: new Map(),
     anchors: new Map(), anchorMode: false, anchorPending: null});
+  poleCitiesList();
   poleGo(2);
 });
 // Stage 2: cables to remove
@@ -1622,15 +1700,27 @@ $('#poles-undo').onclick = () => {
   batch.forEach(index => pole.removed.delete(index));
   poleRefresh(false);
 };
+$('#poles-cities-all').onclick = () => {
+  const every = pole.cities.every(city => pole.chosen.has(city.code));
+  if (!every) poleChooseCities(new Set(pole.cities.map(city => city.code)));
+};
 $('#poles-s2-back').onclick = () => poleGo(1);
 $('#poles-align').onclick = click => busy(click.currentTarget, async () => { await poleSnap(null); poleGo(3); });
+$('#poles-asis').onclick = () => { poleKeepAsDrawn(); poleGo(4); };
 // Stage 3: check the aligned cables
 $('#poles-fix').onclick = () => { pole.fixing = !pole.fixing; poleRefresh(false); };
 $('#poles-center').onclick = click => busy(click.currentTarget, async () => { await poleSnap(0); poleRefresh(true); });
+$('#poles-revert-all').onclick = () => {
+  const open = pole.kept.map((index, position) => position).filter(position => !pole.off.has(position));
+  const all = open.length > 0 && open.every(position => pole.asDrawn.has(position));
+  pole.asDrawn = all ? new Set() : new Set(open);
+  pole.anchors.clear(); pole.anchorPending = null;
+  poleRefresh(false);
+};
 $('#poles-s3-back').onclick = () => poleGo(2);
 $('#poles-ok').onclick = () => poleGo(4);
 // Stage 4: link the poles
-$('#poles-s4-back').onclick = () => poleGo(3);
+$('#poles-s4-back').onclick = () => poleGo(pole.aligned ? 3 : 2);
 $('#poles-anchor').onclick = () => {
   pole.anchorMode = !pole.anchorMode; pole.anchorPending = null;
   poleRefresh(false);

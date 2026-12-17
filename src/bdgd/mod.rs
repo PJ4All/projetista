@@ -244,6 +244,7 @@ pub fn read_poles(file: &Path, municipalities: &HashSet<u32>, bbox: [f64; 4]) ->
             id: id.to_string(),
             lon: *lon,
             lat: *lat,
+            municipality,
         });
     }
     report("read", u64::from(table.rows), u64::from(table.rows));

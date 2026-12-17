@@ -63,6 +63,9 @@ The app uses the operating system's web view: Microsoft Edge WebView2 on Windows
 ## Online services (not bundled)
 
 - **Address search:** [OpenStreetMap Nominatim](https://nominatim.org). Data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). Used under the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/).
+- **Poles (Poles tool):** the map of distributors by municipality (ANEEL SIGEL) and each distributor's BDGD (Base de Dados Geográfica da Distribuidora), public data published by ANEEL.
+- **Streets (Poles tool):** OpenStreetMap through the Overpass API. Data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright).
+- **City names and limits (Poles tool):** [IBGE](https://servicodados.ibge.gov.br/api/docs) localities and mesh APIs, public data of the Brazilian Institute of Geography and Statistics.
 - **Map backgrounds:**
   - Esri World Imagery (© Esri, Maxar, Earthstar Geographics and the GIS user community), with the Esri World Transportation and World Boundaries and Places reference layers;
   - Esri World Street Map, World Light Gray Canvas and World Topographic Map (© Esri, HERE, Garmin, OpenStreetMap contributors and the GIS user community).

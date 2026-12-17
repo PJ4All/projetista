@@ -14,7 +14,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -437,6 +437,7 @@ fn json_poles(v: &Value) -> Vec<crate::poles::Pole> {
             id: item["id"].as_str().unwrap_or_default().to_string(),
             lon: item["lon"].as_f64().unwrap_or_default(),
             lat: item["lat"].as_f64().unwrap_or_default(),
+            municipality: item["mun"].as_u64().unwrap_or_default() as u32,
         })
         .collect()
 }
@@ -616,9 +617,46 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
             }
             let pole_json: Vec<Value> = poles
                 .iter()
-                .map(|pole| json!({"id": pole.id, "lon": pole.lon, "lat": pole.lat}))
+                .map(|pole| json!({"id": pole.id, "lon": pole.lon, "lat": pole.lat, "mun": pole.municipality}))
                 .collect();
-            Ok(json!({"lines": lines, "names": names, "poles": pole_json}))
+            // The towns the poles are in, the one with most poles first, so a backbone that
+            // crosses several can be kept to some of them.
+            let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
+            for pole in &poles {
+                *counts.entry(pole.municipality).or_default() += 1;
+            }
+            let mut codes: Vec<u32> = counts.keys().copied().filter(|&code| code > 0).collect();
+            codes.sort_by_key(|code| std::cmp::Reverse(counts[code]));
+            let cities: Vec<Value> = crate::cities::lookup(&codes, &crate::bdgd::cache_dir())
+                .into_iter()
+                .map(|city| {
+                    json!({"code": city.code, "name": city.name, "uf": city.uf,
+                        "poles": counts[&city.code], "outline": city.outline})
+                })
+                .collect();
+            Ok(json!({"lines": lines, "names": names, "poles": pole_json, "cities": cities}))
+        }
+        "poles/clip" => {
+            // Cuts the cables to the towns that were kept.
+            let lines: Vec<Vec<(f64, f64)>> = serde_json::from_value(v["lines"].clone())
+                .context("NO_CABLES: send the cable lines first")?;
+            let codes: Vec<u32> = serde_json::from_value(v["cities"].clone()).unwrap_or_default();
+            if codes.is_empty() {
+                bail!("NO_CITY: keep at least one city");
+            }
+            let cities = crate::cities::lookup(&codes, &crate::bdgd::cache_dir());
+            if cities.iter().any(|city| city.outline.is_empty()) {
+                bail!(
+                    "NO_OUTLINE: the city limits could not be fetched from IBGE; check the internet connection"
+                );
+            }
+            let outlines: Vec<&[Vec<(f64, f64)>]> =
+                cities.iter().map(|city| city.outline.as_slice()).collect();
+            let pieces: Vec<Value> = crate::cities::clip(&lines, &outlines)
+                .into_iter()
+                .map(|(source, coords)| json!({"source": source, "coords": coords}))
+                .collect();
+            Ok(json!({"pieces": pieces}))
         }
         "poles/snap" => {
             let mut lines: Vec<Vec<(f64, f64)>> = serde_json::from_value(v["lines"].clone())

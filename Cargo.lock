@@ -2844,7 +2844,7 @@ dependencies = [
 
 [[package]]
 name = "projetista"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2862,7 +2862,7 @@ dependencies = [
 
 [[package]]
 name = "projetista-app"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "base64 0.23.1",
  "projetista",

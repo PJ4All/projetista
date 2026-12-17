@@ -25,6 +25,7 @@ Projetista works out where the drawing belongs on its own, and asks you only whe
 | **CAD → KMZ** | DWG/DXF to KMZ. Layers become folders. Blocks, attributes, texts, lengths and areas become fields. **Automatic georeferencing** (below). Preview on a map, then **move, rotate, scale or match points** before you download. |
 | **KMZ Editor & Viewer** | Open any KMZ/KML. Recolour, rename, hide folders, change icons and line widths, pick the label field and **add a legend image**. You can also **simplify geometry** and trim coordinate precision, or drop fields to shrink the file. Changes preview live on the map. |
 | **Rules Mapper** | Sort and colour KMZ items into folders with conditions such as *layer = POLES and STATE in (bad, critical)*. You can match on fields, folder, name or table. |
+| **Poles** | Load the cables KMZ and get the poles they hang from. The poles come from the distributor's BDGD (ANEEL), with nothing else to download. When the cables cross several cities, keep only the ones you want. Align the cables to the streets, or keep any of them as drawn (hills, woods). Export the used and unused poles to KMZ. |
 | **Presentations** | Put `{{placeholders}}` in a PowerPoint template and fill it from CSV/JSON. You get one file per row, or one file with a repeated slide. |
 | **Tools** | Coordinate converter (SIRGAS 2000 ⇄ SAD69 ⇄ Córrego Alegre, lat/lon ⇄ UTM, EPSG codes), address → coordinates, quantity takeoff (length per layer, areas, block counts → Excel CSV), and points spreadsheet → KMZ. |
 
@@ -214,6 +215,7 @@ The shifts are IBGE's official three-parameter translations. Accuracy is about 1
 Your files never leave your machine: the desktop app reads them directly, and the command-line program's browser interface talks only to a local server on `127.0.0.1`. The internet is used only for:
 
 - **address searches**, through [OpenStreetMap Nominatim](https://nominatim.org). Projetista sends one request per second at most, following its [usage policy](https://operations.osmfoundation.org/policies/nominatim/). You can turn off searching for addresses found in drawings in *Settings*, in the CAD *Options*, or with `--offline`;
+- **poles**: the map of distributors and the pole table of the distributor's BDGD, from ANEEL (kept in the cache after the first time); the city names and limits, from [IBGE](https://servicodados.ibge.gov.br/api/docs); and the streets the cables are aligned to, from OpenStreetMap (Overpass API);
 - **map backgrounds**, from Esri's public map services (satellite imagery with road and place labels, street map, light grey map, terrain). Without internet the drawing is still shown, without the background.
 
 Recent project locations are remembered on your computer only, to help place the next drawing. You can turn this off, or clear them, in *Settings → Privacy & data*.

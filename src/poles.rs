@@ -52,6 +52,8 @@ pub struct Pole {
     pub id: String,
     pub lon: f64,
     pub lat: f64,
+    /// IBGE code of its municipality, from the BDGD; 0 when not known.
+    pub municipality: u32,
 }
 
 /// Result for one pole: `used` is true when a cable hangs from it.
@@ -412,6 +414,7 @@ mod tests {
                     id: format!("{name}{index}"),
                     lon,
                     lat,
+                    municipality: 0,
                 }
             })
             .collect()
@@ -516,6 +519,7 @@ mod tests {
                 id: format!("side{index}"),
                 lon,
                 lat,
+                municipality: 0,
             });
         }
         let link = run(&poles, &[vec![at(0.0, 0.0), at(180.0, 0.0)]], &[]);
