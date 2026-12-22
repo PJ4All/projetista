@@ -15,14 +15,14 @@
 @font-face{font-family:"JetBrains Mono";src:url(/fonts/jetbrains-mono.woff2) format("woff2");font-weight:100 800;font-style:normal;font-display:block}
 :root,html[data-theme=light]{
   --page:#f2f3f6; --rail:#ffffff; --rail-line:rgba(17,20,28,.07);
-  --glass:rgba(250,251,253,.88); --sheen:linear-gradient(160deg,rgba(255,255,255,.75),rgba(255,255,255,0) 38%); --rim:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 1px rgba(255,255,255,.35); --veil:rgba(255,255,255,.93); --solid:#ffffff; --raised:#ffffff;
+  --glass:rgba(253,253,254,.985); --sheen:none; --rim:0 0 transparent; --veil:rgba(255,255,255,.97); --solid:#ffffff; --raised:#ffffff;
   --fill:rgba(17,20,28,.045); --fill-2:rgba(17,20,28,.08); --fill-3:rgba(17,20,28,.12);
   --line:rgba(17,20,28,.08); --line-2:rgba(17,20,28,.14);
   --text:#14161d; --text-2:#3d4250; --muted:#6c7282; --faint:#9aa0ad;
-  --acc:#f2591d; --acc-2:#ff8a3d; --acc-soft:rgba(242,89,29,.10); --acc-line:rgba(242,89,29,.35); --acc-ink:#c2410c;
+  --acc:#f2591d; --fillc:#d9480f; --acc-2:#ff8a3d; --acc-soft:rgba(242,89,29,.10); --acc-line:rgba(242,89,29,.35); --acc-ink:#c2410c;
   --ok:#16a34a; --ok-soft:rgba(22,163,74,.10); --warn:#b45309; --warn-soft:rgba(217,119,6,.12); --err:#dc2626; --err-soft:rgba(220,38,38,.09);
   --shadow-sm:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.06);
-  --shadow:0 12px 32px -10px rgba(16,24,40,.22),0 4px 10px -4px rgba(16,24,40,.08);
+  --shadow:0 6px 20px -8px rgba(16,24,40,.22),0 1px 3px rgba(16,24,40,.1);
   --shadow-lg:0 28px 70px -16px rgba(16,24,40,.35);
   --hero:radial-gradient(900px 420px at 0% -10%,rgba(255,138,61,.16),transparent 65%),radial-gradient(800px 420px at 100% -20%,rgba(120,113,255,.10),transparent 60%);
   --scrim:rgba(17,20,28,.28);
@@ -30,14 +30,14 @@
 }
 html[data-theme=dark]{
   --page:#0d0f13; --rail:#111318; --rail-line:rgba(255,255,255,.06);
-  --glass:rgba(21,24,31,.86); --sheen:linear-gradient(160deg,rgba(255,255,255,.09),rgba(255,255,255,0) 38%); --rim:inset 0 1px 0 rgba(255,255,255,.16),inset 0 0 0 1px rgba(255,255,255,.03); --veil:rgba(21,24,31,.92); --solid:#171a21; --raised:#1d2029;
+  --glass:rgba(21,24,31,.98); --sheen:none; --rim:0 0 transparent; --veil:rgba(21,24,31,.97); --solid:#171a21; --raised:#1d2029;
   --fill:rgba(255,255,255,.05); --fill-2:rgba(255,255,255,.085); --fill-3:rgba(255,255,255,.13);
   --line:rgba(255,255,255,.08); --line-2:rgba(255,255,255,.14);
   --text:#eef0f5; --text-2:#c4c9d4; --muted:#8e95a5; --faint:#646b7a;
-  --acc:#ff6a2b; --acc-2:#ff9a4d; --acc-soft:rgba(255,106,43,.15); --acc-line:rgba(255,122,61,.45); --acc-ink:#ff9a62;
+  --acc:#ff6a2b; --fillc:#d9480f; --acc-2:#ff9a4d; --acc-soft:rgba(255,106,43,.15); --acc-line:rgba(255,122,61,.45); --acc-ink:#ff9a62;
   --ok:#4ade80; --ok-soft:rgba(74,222,128,.12); --warn:#fbbf24; --warn-soft:rgba(251,191,36,.12); --err:#f87171; --err-soft:rgba(248,113,113,.12);
   --shadow-sm:0 1px 2px rgba(0,0,0,.4);
-  --shadow:0 14px 36px -10px rgba(0,0,0,.65),0 4px 12px -4px rgba(0,0,0,.4);
+  --shadow:0 6px 20px -8px rgba(0,0,0,.6),0 1px 3px rgba(0,0,0,.4);
   --shadow-lg:0 30px 80px -16px rgba(0,0,0,.8);
   --hero:radial-gradient(900px 420px at 0% -10%,rgba(255,106,43,.16),transparent 65%),radial-gradient(800px 420px at 100% -20%,rgba(120,113,255,.14),transparent 60%);
   --scrim:rgba(0,0,0,.45);
@@ -46,8 +46,8 @@ html[data-theme=dark]{
 :root{
   --f:"Inter","Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;
   --mono:"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace;
-  --grad:linear-gradient(135deg,var(--acc-2) 0%,var(--acc) 100%);
-  --h:36px; --r:10px; --r-lg:16px; --pw:392px; --gap:14px; --px:18px; --fs:13.5px;
+  --grad:var(--fillc);
+  --h:36px; --r:8px; --r-lg:12px; --pw:392px; --gap:14px; --px:18px; --fs:13.5px;
 }
 html.compact{--h:30px; --r:8px; --px:14px; --fs:12.5px; --pw:360px}
 /* The glass is a translucent tint with a sheen and a bright rim. There is no backdrop-filter on
@@ -70,12 +70,11 @@ i[data-icon]{display:inline-flex;font-style:normal}
 
 /* ---------- side rail */
 .rail{width:76px;flex-shrink:0;background:var(--rail);border-right:1px solid var(--rail-line);display:flex;flex-direction:column;align-items:center;padding:14px 0 12px;gap:6px;z-index:20;user-select:none}
-.logo{width:40px;height:40px;margin-bottom:10px;display:block;filter:drop-shadow(0 6px 14px rgba(242,89,29,.35))}
+.logo{width:40px;height:40px;margin-bottom:10px;display:block}
 nav{display:flex;flex-direction:column;gap:4px;width:100%;padding:0 8px}
 nav button{all:unset;position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;padding:9px 2px 7px;border-radius:12px;cursor:pointer;color:var(--muted);font-size:10.5px;font-weight:550;letter-spacing:.01em;text-align:center;line-height:1.15;transition:background .15s,color .15s}
 nav button svg{width:20px;height:20px;transition:transform .2s}
 nav button:hover{background:var(--fill);color:var(--text)}
-nav button:hover svg{transform:translateY(-1px)}
 nav button.active{color:var(--acc-ink);background:var(--acc-soft)}
 nav button.active::before{content:"";position:absolute;left:-8px;top:12px;bottom:12px;width:3px;border-radius:0 3px 3px 0;background:var(--grad)}
 nav button:focus-visible,.iconbtn:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
@@ -97,7 +96,7 @@ main{flex:1;min-width:0;height:100%;position:relative}
 @keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes slide{from{opacity:0;transform:translateX(-14px)}to{opacity:1;transform:none}}
 .screen.split .map{position:absolute;inset:0}
-.panel{position:absolute;left:var(--gap);top:var(--gap);max-height:calc(100% - 2 * var(--gap));width:var(--pw);z-index:800;border-radius:20px;overflow:hidden auto;overscroll-behavior:contain;transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .2s}
+.panel{position:absolute;left:var(--gap);top:var(--gap);max-height:calc(100% - 2 * var(--gap));width:var(--pw);z-index:800;border-radius:14px;overflow:hidden auto;overscroll-behavior:contain;transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .2s}
 .screen.active .panel{animation:slide .3s cubic-bezier(.2,.8,.2,1)}
 .screen.split.collapsed .panel{transform:translateX(calc(-100% - var(--gap) - 4px));opacity:0;pointer-events:none}
 .panel-toggle{all:unset;position:absolute;z-index:810;top:var(--gap);left:calc(var(--gap) + var(--pw) + 10px);width:34px;height:34px;display:grid;place-items:center;border-radius:12px;cursor:pointer;color:var(--text-2);background:var(--veil);border:1px solid var(--line);box-shadow:var(--shadow);transition:left .28s cubic-bezier(.2,.8,.2,1),background .15s}
@@ -106,7 +105,7 @@ main{flex:1;min-width:0;height:100%;position:relative}
 .screen.split.collapsed .panel-toggle{left:var(--gap)}
 .screen.split.collapsed .panel-toggle svg{transform:rotate(180deg)}
 .panel-head{display:flex;gap:12px;align-items:flex-start;padding:18px var(--px) 14px}
-.badge{flex:0 0 38px;height:38px;border-radius:11px;display:grid;place-items:center;color:#fff;background:var(--grad);box-shadow:0 6px 16px -4px rgba(242,89,29,.55),inset 0 1px 0 rgba(255,255,255,.25)}
+.badge{flex:0 0 38px;height:38px;border-radius:11px;display:grid;place-items:center;color:var(--acc-ink);background:var(--acc-soft)}
 .badge svg{width:19px;height:19px}
 .panel-head h1,.page-head h1{font-size:17px;line-height:1.25;margin:1px 0 0;font-weight:650;letter-spacing:-.015em;color:var(--text)}
 .panel-head p,.page-head p{margin:4px 0 0;color:var(--muted);font-size:12.5px;line-height:1.45}
@@ -127,7 +126,6 @@ details.sec>summary:hover{color:var(--acc-ink)}
 .page-head h1{font-size:22px}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
 .card{background:var(--veil);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px 20px;box-shadow:var(--shadow-sm);transition:box-shadow .2s,transform .2s}
-.card:hover{box-shadow:var(--shadow)}
 .card h3{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-size:14px;font-weight:620;letter-spacing:-.01em}
 .card h3 i{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;background:var(--acc-soft);color:var(--acc-ink)}
 .card h3 i svg{width:15px;height:15px}
@@ -158,7 +156,7 @@ details.sec>summary:hover{color:var(--acc-ink)}
 .basemaps{display:flex;gap:2px;padding:3px;background:var(--veil);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow)}
 .basemaps button{all:unset;padding:6px 13px;cursor:pointer;font-size:12px;font-weight:550;color:var(--text-2);border-radius:999px;transition:background .15s,color .15s}
 .basemaps button:hover{background:var(--fill-2);color:var(--text)}
-.basemaps button.on{background:var(--grad);color:#fff;box-shadow:0 4px 12px -4px rgba(242,89,29,.6)}
+.basemaps button.on{background:var(--grad);color:#fff}
 .coords{display:flex;align-items:center;background:var(--veil);border:1px solid var(--line);border-radius:999px;font:11.5px var(--mono);color:var(--text);white-space:nowrap;margin:0 10px 6px 0!important;box-shadow:var(--shadow-sm);overflow:hidden}
 .coords span{padding:4px 11px;white-space:pre}
 .coords span+span{border-left:1px solid var(--line)}
@@ -255,9 +253,9 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}
 .row{display:flex;gap:10px;align-items:center}.row>*{flex:1;min-width:0}
 .check{display:flex;gap:9px;align-items:center;margin-top:10px;cursor:pointer;color:var(--text-2)}
 .check input{width:16px;height:16px;accent-color:var(--acc);flex:0 0 16px;margin:0}
-.btn{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:var(--h);padding:0 16px;border-radius:var(--r);font-size:13px;font-weight:600;letter-spacing:-.005em;cursor:pointer;background:var(--grad);color:#fff;text-align:center;white-space:nowrap;box-shadow:0 1px 0 rgba(255,255,255,.22) inset,0 6px 16px -6px rgba(242,89,29,.7);transition:transform .12s,box-shadow .15s,filter .15s;user-select:none}
-.btn:hover{filter:brightness(1.06);box-shadow:0 1px 0 rgba(255,255,255,.22) inset,0 10px 22px -8px rgba(242,89,29,.8);transform:translateY(-1px)}
-.btn:active{transform:translateY(0) scale(.985);filter:brightness(.97)}
+.btn{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:var(--h);padding:0 16px;border-radius:var(--r);font-size:13px;font-weight:600;letter-spacing:-.005em;cursor:pointer;background:var(--grad);color:#fff;text-align:center;white-space:nowrap;box-shadow:0 1px 2px rgba(16,24,40,.14);transition:background .15s,box-shadow .15s,filter .15s;user-select:none}
+.btn:hover{filter:brightness(1.08)}
+.btn:active{filter:brightness(.93)}
 .btn:focus-visible,.basemaps button:focus-visible,.seg button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .btn svg{width:16px;height:16px}
 .btn.block{width:100%;margin-top:14px}
@@ -272,13 +270,12 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}
 .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .drop{display:flex;gap:13px;align-items:center;border:1.5px dashed var(--line-2);border-radius:14px;padding:14px;cursor:pointer;background:var(--fill);color:var(--muted);transition:border-color .15s,background .15s,transform .15s}
 .drop:hover,.drop.over{border-color:var(--acc);background:var(--acc-soft)}
-.drop.over{transform:scale(1.01)}
 .drop .dz{flex:0 0 40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--solid);color:var(--acc-ink);box-shadow:var(--shadow-sm)}
 .drop .dz svg{width:19px;height:19px}
 .drop b{display:block;color:var(--text);font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .drop div{min-width:0;font-size:12px;line-height:1.45}
 .drop.full{border-style:solid;border-color:var(--line);background:var(--solid);box-shadow:var(--shadow-sm)}
-.drop.full .dz{background:var(--grad);color:#fff;box-shadow:0 6px 14px -6px rgba(242,89,29,.7)}
+.drop.full .dz{background:var(--grad);color:#fff}
 .drop.full:hover{border-color:var(--acc-line)}
 .lately{display:flex;flex-direction:column;margin-top:8px}
 .lately:empty{display:none}
@@ -455,6 +452,109 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
 .about p{margin:0;font-size:12px;color:var(--text-2);line-height:1.5}
 
 
+/* ---------- Poles: a workspace */
+[hidden]{display:none!important}
+.tool-strip{position:absolute;z-index:820;top:var(--gap);left:calc(var(--gap) + var(--pw) + 54px);display:flex;align-items:center;gap:2px;padding:4px;background:var(--raised);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);user-select:none}
+.split.collapsed .tool-strip{left:62px}
+#poles .map-search{top:66px}
+.tool-strip button{all:unset;display:flex;align-items:center;gap:7px;height:32px;padding:0 10px;border-radius:8px;font-size:12.5px;font-weight:550;color:var(--text-2);cursor:pointer;white-space:nowrap}
+.tool-strip button:hover{background:var(--fill-2);color:var(--text)}
+.tool-strip button:focus-visible,.tabs button:focus-visible,.link:focus-visible,.cable button:focus-visible,.pole-row:focus-visible,.issue:focus-visible,.continue:focus-visible,.pole-more button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.tool-strip button.on{background:var(--acc-soft);color:var(--acc-ink)}
+.tool-strip button:disabled{opacity:.35;pointer-events:none}
+.tool-strip kbd{padding:0 5px;font-size:10px;color:var(--muted)}
+.tool-strip .sep{width:1px;height:20px;background:var(--line-2);margin:0 4px}
+.tool-strip .flip svg{transform:scaleX(-1)}
+.tool-strip .spin{margin:0 8px 0 4px;color:var(--acc)}
+#poles .map-hint{top:66px}
+#poles .leaflet-top.leaflet-right{top:0}
+#poles-start.loading .drop,#poles-start.loading #poles-last,#poles-start.loading .lately{opacity:.5;pointer-events:none}
+.continue{all:unset;box-sizing:border-box;width:100%;display:flex;gap:12px;align-items:center;margin-top:10px;padding:10px 14px;border-radius:12px;cursor:pointer;color:var(--muted)}
+.continue:hover{background:var(--fill)}
+.continue b{display:block;font-size:13px;font-weight:600;color:var(--text)}
+.continue small{font-size:12px}
+#poles .panel:has(#poles-work:not([hidden])){height:calc(100% - 2 * var(--gap));overflow:hidden;display:flex}
+#poles-work{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
+.work-head{display:flex;align-items:center;gap:2px;padding:12px 10px 4px calc(var(--px) - 8px)}
+.work-head input{flex:1;min-width:0;background:none;border-color:transparent;font-size:16px;font-weight:650;letter-spacing:-.015em;padding:0 8px;text-overflow:ellipsis}
+.work-head .iconbtn{width:34px;height:34px}
+.stats{margin:6px var(--px) 0}
+.trouble{margin:10px var(--px) 0}
+.link{all:unset;cursor:pointer;color:var(--acc-ink);font-weight:600;font-size:12.5px}
+.link:hover{text-decoration:underline}
+.tabs{display:flex;gap:16px;padding:0 var(--px);margin-top:14px;border-bottom:1px solid var(--line);flex:0 0 auto}
+.tabs button{all:unset;cursor:pointer;padding:7px 0 8px;font-size:12.5px;font-weight:600;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button:hover{color:var(--text)}
+.tabs button.on{color:var(--text);border-color:var(--acc)}
+.tabs em{font:600 11px var(--f);font-style:normal;margin-left:5px;padding:1px 6px;border-radius:9px;background:var(--warn-soft);color:var(--warn)}
+.tabs em:empty{display:none}
+.tab{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:12px var(--px) 0}
+.tab p{margin:0}
+#poles-tab-options{overflow:auto;gap:0;padding-bottom:12px}
+#poles-cities .chips{margin:0 0 6px}
+.scroll{flex:1;min-height:0;overflow:auto;margin:0 calc(-1 * var(--px) + 8px);padding-bottom:10px}
+.scroll .none{padding:8px 10px}
+.bulk{display:flex;gap:14px;font-size:12.5px;color:var(--muted);flex-wrap:wrap}
+.cable{border-radius:10px}
+.cable.open{background:var(--fill);margin:2px 0 6px}
+.cable.gone .nm{text-decoration:line-through;color:var(--muted)}
+.cable-row{display:flex;align-items:center;border-radius:10px}
+.cable:not(.open) .cable-row:hover,.pole-row:hover,.issue:hover{background:var(--fill)}
+.cable-main{all:unset;flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:8px 4px 8px 10px;cursor:pointer;border-radius:10px}
+.cable .line{flex:0 0 14px;height:4px;border-radius:4px;background:var(--c)}
+.nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}
+.meta{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}
+.x-btn{all:unset;display:grid;place-items:center;width:28px;height:28px;margin-right:4px;border-radius:8px;cursor:pointer;color:var(--muted)}
+.x-btn svg{width:14px;height:14px}
+.x-btn:hover{background:var(--fill-2);color:var(--text)}
+.cable-more{display:flex;flex-direction:column;gap:8px;padding:2px 10px 10px}
+.cable-more .btn.block{margin:0}
+.cable-more input{background-color:var(--solid)}
+.cable-more .row.name input[type=color]{flex:0 0 var(--h)}
+.seg.wide{display:flex}.seg.wide button{flex:1;justify-content:center}
+.pulls{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.pulls small{color:var(--muted);font-size:12px}
+.pulls .chip{cursor:default;padding-right:5px}
+.pulls .chip button{all:unset;display:grid;cursor:pointer}
+.pulls .chip svg{width:12px;height:12px}
+.pole-row,.issue{all:unset;box-sizing:border-box;width:100%;display:flex;gap:10px;align-items:center;padding:7px 10px;border-radius:10px;cursor:pointer}
+.pole-row.on,.issue.on{background:var(--acc-soft)}
+.pole-row .nm{flex:0 1 auto;font-family:var(--mono);font-size:12px}
+.pole-row .meta{margin-left:auto}
+.pdot{display:inline-block;flex:0 0 8px;width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.pdot.used{background:#22c55e}
+.issue svg{color:var(--warn)}
+.issue b{display:block;font-size:12.5px;font-weight:600}
+.issue small{color:var(--muted);font-size:12px}
+.all-good{display:flex;flex-direction:column;align-items:center;gap:4px;padding:36px 20px;text-align:center;color:var(--muted);font-size:12.5px}
+.all-good svg{width:28px;height:28px;color:var(--ok);margin-bottom:4px}
+.all-good b{color:var(--text);font-size:13.5px}
+.opt{display:flex;align-items:center;gap:14px;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.opt:last-child{border:0}
+#poles-path{margin-bottom:6px}
+.opt>span:first-child{flex:1;min-width:0}
+.opt b{display:block;font-size:12.5px;font-weight:550}
+.opt small{display:block;color:var(--muted);font-size:12px;line-height:1.4;margin-top:1px}
+.opt input[type=number]{width:76px;flex:0 0 76px}
+.opt select{width:124px;flex:0 0 124px}
+.work-foot{padding:10px var(--px) 14px;border-top:1px solid var(--line);flex:0 0 auto}
+.work-foot summary{cursor:pointer;font-size:12.5px;color:var(--muted);font-weight:550}
+.work-foot .btn.block{margin-top:10px}
+.pole-card{padding-bottom:6px}
+.pole-card .attr-h span{display:flex;gap:7px;align-items:center}
+.pole-acts{display:flex;gap:6px;padding:10px 14px 0}
+.pole-acts .btn{flex:1 1 auto;padding:0 10px}
+.pole-card label.f{margin:9px 14px 0}
+.pole-card label.f input{margin-top:3px}
+.pole-data{display:flex;flex-direction:column;padding:10px 14px 4px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.pole-more{display:flex;flex-wrap:wrap;padding:2px 6px 0}
+.pole-more button{all:unset;display:flex;gap:6px;align-items:center;padding:6px 8px;border-radius:8px;font-size:12px;font-weight:550;color:var(--text-2);cursor:pointer}
+.pole-more button:hover{background:var(--fill-2)}
+.pole-more .danger{color:var(--err)}
+.pole-more svg{width:14px;height:14px}
+@media(max-width:1500px){.tool-strip kbd{display:none}}
+@media(max-width:1240px){.tool-strip button[data-tool] span{display:none}}
+
 @media(max-width:880px){
   body{overflow:auto;flex-direction:column}
   .rail{width:100%;flex-direction:row;padding:8px 10px;height:auto}
@@ -473,6 +573,8 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
   .map-empty,.map-hint{left:50%}
   .map-search,.split.collapsed .map-search{left:56px}
   .cols{grid-template-columns:1fr}
+  .tool-strip{left:10px!important;top:auto;bottom:20px}
+  #poles .panel:has(#poles-work:not([hidden])){height:70vh}
 }
 </style>
 </head>
@@ -663,82 +765,78 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
 <!-- ================= POLES ================= -->
 <section class="screen split" id="poles">
   <div class="map" id="poles-map"></div>
+  <div class="tool-strip" id="poles-tools" role="toolbar" hidden>
+    <button type="button" data-tool="select" aria-pressed="false" data-i18n-title="poles.tool_select_t"><i data-icon="crosshair"></i><span data-i18n="poles.tool_select">Select</span><kbd>V</kbd></button>
+    <button type="button" data-tool="pull" aria-pressed="false" data-i18n-title="poles.tool_pull_t"><i data-icon="route"></i><span data-i18n="poles.tool_pull">Pull cable</span><kbd>P</kbd></button>
+    <button type="button" data-tool="move" aria-pressed="false" data-i18n-title="poles.tool_move_t"><i data-icon="move"></i><span data-i18n="poles.tool_move">Move pole</span><kbd>G</kbd></button>
+    <button type="button" data-tool="add" aria-pressed="false" data-i18n-title="poles.tool_add_t"><i data-icon="plus"></i><span data-i18n="poles.tool_add">Add pole</span><kbd>A</kbd></button>
+    <span class="sep"></span>
+    <button type="button" class="only-icon" id="poles-undo" data-i18n-title="poles.undo_t"><i data-icon="undo-2"></i></button>
+    <button type="button" class="only-icon flip" id="poles-redo" data-i18n-title="poles.redo_t"><i data-icon="undo-2"></i></button>
+    <span class="spin" id="poles-busy" hidden></span>
+  </div>
   <div class="panel glass">
-    <div class="panel-head">
-      <span class="badge"><i data-icon="map-pin"></i></span>
-      <div><h1 data-i18n="poles.title">Poles</h1>
-      <p data-i18n="poles.sub">Find the poles the cables really hang from. Used poles are green, the others red.</p></div>
-    </div>
-    <ol class="stepper" id="poles-steps" aria-label="Etapas">
-      <li><span class="n">1</span><span data-i18n="poles.step_load">Load</span></li>
-      <li><span class="n">2</span><span data-i18n="poles.step_cables">Cables</span></li>
-      <li><span class="n">3</span><span data-i18n="poles.step_align">Align</span></li>
-      <li><span class="n">4</span><span data-i18n="poles.step_link">Link</span></li>
-      <li><span class="n">5</span><span data-i18n="poles.step_verify">Verify</span></li>
-    </ol>
-    <div class="muted" id="poles-info" style="margin:10px 0 0;padding:0 var(--px)"></div>
-
-    <div class="sec" id="poles-s1">
-      <div class="sec-title" data-i18n="poles.cables">Cables</div>
-      <div class="drop" data-accept=".kmz,.kml" id="poles-cables"></div>
-      <button class="btn block" id="poles-load" style="margin-top:12px"><i data-icon="upload"></i><span data-i18n="poles.load">Load</span></button>
-      <div class="pbar" id="poles-progress" hidden>
-        <div class="pbar-label"><span id="poles-progress-text"></span><b id="poles-progress-pct"></b></div>
-        <div class="pbar-track"><div class="pbar-fill" id="poles-progress-fill"></div></div>
+    <div id="poles-start">
+      <div class="panel-head">
+        <span class="badge"><i data-icon="map-pin"></i></span>
+        <div><h1 data-i18n="poles.title">Poles</h1>
+        <p data-i18n="poles.sub">Open the cables KMZ.</p></div>
+      </div>
+      <div class="sec">
+        <div class="drop" data-accept=".kmz,.kml,.projetista" id="poles-cables"></div>
+        <div id="poles-last" hidden><button type="button" class="continue" id="poles-continue"><i data-icon="rotate-ccw"></i><span><b data-i18n="poles.continue">Continue where you stopped</b><small id="poles-last-name"></small></span></button></div>
+        <div class="pbar" id="poles-progress" hidden>
+          <div class="pbar-label"><span id="poles-progress-text"></span><b id="poles-progress-pct"></b></div>
+          <div class="pbar-track"><div class="pbar-fill" id="poles-progress-fill"></div></div>
+        </div>
+        <div id="poles-status"></div>
       </div>
     </div>
-
-    <div class="sec" id="poles-s2" style="display:none">
-      <div id="poles-cities" hidden style="margin-bottom:14px">
-        <div class="sec-title" style="display:flex;justify-content:space-between;align-items:center"><span data-i18n="poles.cities">Cities</span>
-          <button class="btn sm sec" id="poles-cities-all"><span data-i18n="poles.cities_all">All</span></button></div>
-        <p class="muted" data-i18n="poles.cities_hint">The cables pass through more than one city. Keep only the ones you want: the poles of the others are left out and the cables are cut at the city limits.</p>
-        <div id="poles-cities-list"></div>
+    <div id="poles-work" hidden>
+      <div class="work-head">
+        <input type="text" id="poles-title" data-i18n-title="poles.rename" spellcheck="false">
+        <button class="iconbtn" id="poles-save" data-i18n-title="poles.save_t"><i data-icon="save"></i></button>
+        <button class="iconbtn" id="poles-new" data-i18n-title="poles.open_other"><i data-icon="folder-open"></i></button>
       </div>
-      <p class="muted" data-i18n="poles.s2_hint">Click a cable on the map to drop it. Dropped cables are grey.</p>
-      <label class="f" data-i18n="poles.filter">Remove cables whose name starts with</label>
-      <div class="actions">
-        <input type="text" id="poles-filter" placeholder="mit">
-        <button class="btn sm" id="poles-filter-go"><span data-i18n="poles.remove_match">Remove matches</span></button>
+      <div class="cb stats" id="poles-stats"></div>
+      <div class="status warn trouble" id="poles-trouble" hidden><i data-icon="triangle-alert"></i><div><span id="poles-trouble-text"></span><br><button type="button" class="link" id="poles-retry" data-i18n="poles.retry">Try again</button></div></div>
+      <div class="tabs" id="poles-tabs" role="tablist">
+        <button type="button" role="tab" data-tab="cables" data-i18n="poles.cables">Cables</button>
+        <button type="button" role="tab" data-tab="poles" data-i18n="poles.title">Poles</button>
+        <button type="button" role="tab" data-tab="issues"><span data-i18n="poles.tab_issues">Check</span><em id="poles-issue-count"></em></button>
+        <button type="button" role="tab" data-tab="options" data-i18n="poles.tab_options">Options</button>
       </div>
-      <div class="actions">
-        <button class="btn sm" id="poles-undo"><i data-icon="undo-2"></i><span data-i18n="poles.undo">Undo</span></button>
-        <button class="btn sm" id="poles-s2-back"><span data-i18n="poles.back">Back</span></button>
-        <button class="btn block" id="poles-align"><i data-icon="sparkles"></i><span data-i18n="poles.align">Align to streets</span></button>
+      <div class="tab" id="poles-tab-cables">
+        <div id="poles-cities" hidden><div class="chips" id="poles-cities-list"></div><p class="muted" data-i18n="poles.cities_hint"></p></div>
+        <input type="text" id="poles-filter" data-i18n-ph="poles.filter" data-i18n-title="poles.filter">
+        <div id="poles-bulk" class="bulk" hidden><span id="poles-bulk-text"></span><button type="button" class="link" id="poles-bulk-out" data-i18n="poles.leave_out"></button><button type="button" class="link" id="poles-bulk-drawn" data-i18n="poles.as_drawn"></button><button type="button" class="link" id="poles-bulk-street" data-i18n="poles.on_street"></button></div>
+        <div id="poles-list" class="scroll"></div>
       </div>
-      <button class="btn sec block" id="poles-asis" style="margin-top:8px"><i data-icon="route"></i><span data-i18n="poles.as_is">Keep as drawn (do not align)</span></button>
-    </div>
-
-    <div class="sec" id="poles-s3" style="display:none">
-      <p class="muted" data-i18n="poles.s3_hint">Orange cables follow the streets. Check them against the grey originals.</p>
-      <div class="actions">
-        <button class="btn sm" id="poles-fix"><i data-icon="crosshair"></i><span data-i18n="poles.fix">Fix</span></button>
-        <button class="btn sm" id="poles-center"><span data-i18n="poles.center">Center</span></button>
-        <button class="btn sm" id="poles-s3-back"><span data-i18n="poles.back">Back</span></button>
+      <div class="tab" id="poles-tab-poles" hidden>
+        <div class="row"><input type="text" id="poles-find" data-i18n-ph="poles.find_pole" data-i18n-title="poles.find_pole">
+          <select id="poles-show" data-i18n-title="poles.show"><option value="used" data-i18n="poles.used">Used</option><option value="shared" data-i18n="poles.shared">Shared</option><option value="edited" data-i18n="poles.edited">Edited</option><option value="all" data-i18n="poles.all">All</option></select></div>
+        <p class="muted" id="poles-count"></p>
+        <div id="poles-pole-list" class="scroll"></div>
       </div>
-      <button class="btn sec block" id="poles-revert-all" style="margin-top:8px"><i data-icon="undo-2"></i><span data-i18n="poles.revert_all">All as drawn</span></button>
-      <button class="btn block" id="poles-ok" style="margin-top:12px"><i data-icon="check"></i><span data-i18n="poles.ok">Looks right</span></button>
-    </div>
-
-    <div class="sec" id="poles-s4" style="display:none">
-      <p class="muted" data-i18n="poles.s4_hint">Green poles carry a wire, red poles do not. Click a pole to flip it.</p>
-      <label class="f" data-i18n="poles.tolerance">Farthest a pole can be from its cable (m)</label>
-      <input type="number" id="poles-tol" value="30" min="1" step="1">
-      <button class="btn sec block" id="poles-anchor" style="margin-top:12px"><i data-icon="route"></i><span data-i18n="poles.anchor">Link a wire to a pole</span></button>
-      <div class="actions">
-        <button class="btn sm" id="poles-s4-back"><span data-i18n="poles.back">Back</span></button>
-        <button class="btn block" id="poles-link"><i data-icon="route"></i><span data-i18n="poles.run">Link poles</span></button>
+      <div class="tab" id="poles-tab-issues" hidden><div id="poles-issues" class="scroll"></div></div>
+      <div class="tab" id="poles-tab-options" hidden>
+        <label class="f" data-i18n="poles.path">Draw the cables</label>
+        <div class="seg wide" id="poles-path"><button type="button" data-path="street" data-i18n="poles.path_street">Street centre</button><button type="button" data-path="poles" data-i18n="poles.path_poles">Pole to pole</button></div>
+        <label class="opt"><span><b data-i18n="poles.opt_kerb"></b><small data-i18n="poles.opt_kerb_s"></small></span><span class="switch"><input type="checkbox" data-opt="kerb"><i></i></span></label>
+        <label class="opt"><span><b data-i18n="poles.opt_unused"></b></span><span class="switch"><input type="checkbox" data-opt="unused"><i></i></span></label>
+        <label class="opt"><span><b data-i18n="poles.opt_original"></b></span><span class="switch"><input type="checkbox" data-opt="original"><i></i></span></label>
+        <label class="opt"><span><b data-i18n="poles.opt_span"></b><small data-i18n="poles.opt_span_s"></small></span><input type="number" data-opt="span" min="10" max="300" step="5"></label>
+        <label class="opt"><span><b data-i18n="poles.opt_reach"></b></span><input type="number" data-opt="reach" min="5" max="200" step="5"></label>
+        <label class="opt"><span><b data-i18n="poles.opt_share"></b><small data-i18n="poles.opt_share_s"></small></span><select data-opt="share"><option value="0" data-i18n="poles.share_0"></option><option value="1" data-i18n="poles.share_1"></option><option value="3" data-i18n="poles.share_3"></option></select></label>
       </div>
-      <button class="btn block" id="poles-confirm" style="margin-top:8px"><i data-icon="check"></i><span data-i18n="poles.confirm">Confirm</span></button>
-    </div>
-
-    <div class="sec" id="poles-s5" style="display:none">
-      <p class="muted" data-i18n="poles.s5_hint">Check the poles against the cables. Click a pole to flip it before exporting.</p>
-      <div class="actions">
-        <button class="btn sm" id="poles-s5-back"><span data-i18n="poles.back">Back</span></button>
-        <button class="btn block" id="poles-export"><i data-icon="download"></i><span data-i18n="poles.export">Export KMZ</span></button>
+      <div class="work-foot">
+        <details><summary data-i18n="poles.what_goes">What goes in the file</summary><div id="poles-out">
+          <label class="check"><input type="checkbox" data-out="out_unused"><span data-i18n="poles.out_unused"></span></label>
+          <label class="check"><input type="checkbox" data-out="out_drawn"><span data-i18n="poles.out_drawn"></span></label>
+          <label class="check"><input type="checkbox" data-out="csv"><span data-i18n="poles.out_csv"></span></label></div></details>
+        <button class="btn block" id="poles-export"><i data-icon="download"></i><span data-i18n="poles.export">Export</span></button>
+        <div class="result" id="poles-res"></div>
       </div>
-      <div class="result" id="poles-res"></div>
     </div>
   </div>
   <button class="panel-toggle glass" data-i18n-title="common.toggle_panel" title="Show or hide the panel"><i data-icon="chevron-left"></i></button>
@@ -884,8 +982,10 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
       <div><span data-i18n="key.search">Search on the map</span><kbd>Ctrl F</kbd></div>
       <div><span data-i18n="key.fit">Zoom to data</span><kbd>F</kbd></div>
       <div><span data-i18n="key.measure">Measure</span><kbd>M</kbd></div>
-      <div><span data-i18n="key.undo">Undo an adjustment</span><kbd>Ctrl Z</kbd></div>
-      <div><span data-i18n="key.tools">Switch tool</span><kbd>Ctrl 1–5</kbd></div>
+      <div><span data-i18n="key.undo">Undo</span><kbd>Ctrl Z</kbd></div>
+      <div><span data-i18n="key.redo">Redo</span><kbd>Ctrl Y</kbd></div>
+      <div><span data-i18n="key.poles">Poles: select, pull, move, new pole</span><kbd>V P G A</kbd></div>
+      <div><span data-i18n="key.tools">Switch tool</span><kbd>Ctrl 1–6</kbd></div>
       <div><span data-i18n="key.menu">Copy coordinates</span><kbd data-i18n="key.right_click">Right click</kbd></div>
     </div></section>
     <section class="set-sec"><div class="sec-title" data-i18n="set.about">About</div>
@@ -900,5 +1000,6 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
 <script src="/icons.js"></script>
 <script src="/i18n.js"></script>
 <script src="/app.js"></script>
+<script src="/poles.js"></script>
 </body>
 </html>

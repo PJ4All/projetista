@@ -259,6 +259,13 @@ pub fn distance(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     2.0 * r * h.sqrt().asin()
 }
 
+/// Metres along a line in degrees (`lon`, `lat`).
+pub fn ground_length(line: &[(f64, f64)]) -> f64 {
+    line.windows(2)
+        .map(|p| distance(p[0].1, p[0].0, p[1].1, p[1].0))
+        .sum()
+}
+
 /// Length of a planar polyline.
 pub fn length(pts: &[(f64, f64)]) -> f64 {
     pts.windows(2)

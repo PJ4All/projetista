@@ -55,7 +55,7 @@ jobs:
       - run: cargo build
       - run: npm install --no-save playwright && npx playwright install --with-deps chromium
       - run: |
-          ./target/debug/projetista ui --no-browser &
+          PROJETISTA_OVERPASS=http://127.0.0.1:7899/ PROJETISTA_CACHE="$RUNNER_TEMP/cache" ./target/debug/projetista ui --no-browser &
           sleep 2
           node tests/e2e/ui.js http://127.0.0.1:7878 screenshots
           node tests/e2e/poles.js http://127.0.0.1:7878 screenshots

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.6.0
+
+### Poles, made anew
+- **One step instead of five.** Open the cables KMZ and the whole project is worked out: poles, streets, cables and which poles each cable hangs from. What you change afterwards is worked out again at once.
+- **Pull a cable through a pole.** With *Pull cable* (P), click a pole, or drag the cable onto it. The cable leaves its way where that is shortest, goes along the streets to the pole, and on to its end. Pull it through as many poles as you need.
+- **Edit the poles:** move them, add the ones missing from the register, delete them, mark them as not to be used, and give them a name and a note. *Street View* opens in front of the pole.
+- **Edit the cables:** name, colour, note, on the street or as drawn, or left out of the project, one by one or all those found by name.
+- **Check** lists the long spans, the stretches without poles and those far from any street; a click shows each on the map.
+- **Options:** longest span, farthest pole, how much cables share poles, and cables drawn on the street centre or from pole to pole.
+- **Undo and redo** (Ctrl+Z, Ctrl+Y) for everything. **Save the project** (Ctrl+S) and open it again; the last one is kept, to continue where you stopped.
+- **Export** the poles as a table for Excel too.
+
+### Fixed
+- **Cables are really centred on the street.** *Align* used to keep the distance each vertex had from the street, so nothing was centred, and moved only the vertices, so the cable cut corners and could jump to a crossing street. Now the whole route is matched to the streets and follows every curve. On drawings made over the real streets of Nova Serrana (MG), 97% of the cable is within 1 m of the centre of its street; it was 17% with *Align* and 37% with *Center*.
+- **Poles no longer stand on houses or on the road.** The register places many poles a few metres off. Town poles within 25 m of a street go to its kerb, on their side; those in the country, or far from any street, stay where they are. The registered position is kept in the file, and this can be turned off.
+- **The exported KMZ has the cables**, not only the poles, with length, number of poles and longest span.
+- Cables inside a multi-geometry were ignored when loading.
+- When the first street server does not answer, others are tried; if none does, the cables are hung as drawn and the app says so. Only the streets along the cables are asked for, so a backbone between two cities no longer asks for a whole region.
+- When ANEEL cannot be reached, the poles come from the tables already fetched to the computer.
+- Errors of the Poles tool are explained in the language of the interface.
+
+### Changed
+- A quieter look across the app: solid panels that can be read over the map, one flat accent colour, and no glow.
+
 ## 0.5.3
 
 ### Added

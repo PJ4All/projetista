@@ -33,6 +33,14 @@ impl Geom {
             Geom::Multi(g) => g.iter().map(|x| x.vertices()).sum(),
         }
     }
+    /// The lines in it, also those inside a multi-geometry.
+    pub fn lines(&self) -> Vec<&Vec<(f64, f64)>> {
+        match self {
+            Geom::Line(line) => vec![line],
+            Geom::Multi(parts) => parts.iter().flat_map(|part| part.lines()).collect(),
+            _ => vec![],
+        }
+    }
     pub fn kind(&self) -> &'static str {
         match self {
             Geom::Point(_) => "point",

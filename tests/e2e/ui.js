@@ -237,6 +237,7 @@ function check(cond, msg) {
   await page.click('nav [data-t=edit]');
   await upload('edit-drop', 'network.kmz');
   await page.waitForSelector('#edit-groups .group');
+  check(await page.$$eval('#edit-groups .group .mini select', els => els.length && els.every(e => e.offsetWidth > 90)), 'the options of each folder have room');
   const groups = await page.$$eval('#edit-groups .group-top input[type=text]', els => els.map(e => e.value));
   check(groups.includes('POLES') && groups.includes('LV_NETWORK'), 'editor lists folders: ' + groups.join(', '));
   const idx = groups.indexOf('POLES');

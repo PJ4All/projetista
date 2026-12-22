@@ -1,197 +1,301 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! KMZ export of the pole verdicts: one placemark per pole, in two folders.
+//! What the Poles tool hands over: a KMZ with the cables and the poles, or a table of the poles.
 
+use crate::geo::{self, Datum};
 use crate::kmz::{self, Doc, Geom, ICONS, Placemark, Style};
-use crate::poles::{Pole, Verdict};
-use std::collections::{BTreeMap, HashMap};
+use serde::Deserialize;
+use std::collections::BTreeMap;
 
-const USED_GROUP: &str = "Postes usados";
-const WIRELESS_GROUP: &str = "Postes sem fio";
 /// KML colours are `aabbggrr`.
-const USED_COLOR: &str = "ff00c800";
-const WIRELESS_COLOR: &str = "ff0000ff";
+const USED_COLOR: &str = "ff4ac216";
+const UNUSED_COLOR: &str = "ff9e9e9e";
+const CABLE_COLOR: &str = "ff1f6af2";
+const DRAWN_COLOR: &str = "ffb0a89c";
 
-/// Builds the document. A verdict whose pole is not in `poles` is skipped.
-pub fn build_pole_doc(verdicts: &[Verdict], poles: &[Pole]) -> Doc {
-    let poles_by_id: HashMap<&str, &Pole> =
-        poles.iter().map(|pole| (pole.id.as_str(), pole)).collect();
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct OutCable {
+    pub name: String,
+    pub coords: Vec<(f64, f64)>,
+    /// The line of the file it came from, when it is asked for.
+    pub drawn: Option<Vec<(f64, f64)>>,
+    pub note: String,
+    pub poles: usize,
+    pub longest_m: f64,
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct OutPole {
+    pub id: String,
+    pub name: String,
+    pub lon: f64,
+    pub lat: f64,
+    pub used: bool,
+    pub city: String,
+    pub note: String,
+    /// The names of the cables that hang from it.
+    pub cables: Vec<String>,
+    /// Where the distributor's register puts it, when that is not where it is drawn.
+    pub registered: Option<(f64, f64)>,
+}
+
+impl OutPole {
+    fn label(&self) -> &str {
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+    fn moved_m(&self) -> Option<f64> {
+        self.registered
+            .map(|(lon, lat)| geo::distance(self.lat, self.lon, lat, lon))
+    }
+}
+
+fn pick(pt: bool, portuguese: &str, english: &str) -> String {
+    if pt { portuguese } else { english }.to_string()
+}
+
+/// Folders: cables, used poles, unused poles and the cables as drawn; empty ones are left out.
+pub fn document(title: &str, cables: &[OutCable], poles: &[OutPole], pt: bool) -> Doc {
+    let say = |portuguese: &str, english: &str| pick(pt, portuguese, english);
+    let (lines, used, unused, drawn) = (
+        say("Cabos", "Cables"),
+        say("Postes usados", "Used poles"),
+        say("Postes sem fio", "Unused poles"),
+        say("Cabos como desenhados", "Cables as drawn"),
+    );
     let mut doc = Doc {
-        name: "Postes".to_string(),
-        groups: vec![USED_GROUP.to_string(), WIRELESS_GROUP.to_string()],
+        name: title.to_string(),
         ..Default::default()
     };
-    for verdict in verdicts {
-        let Some(pole) = poles_by_id.get(verdict.id.as_str()) else {
-            eprintln!("pole {} has a verdict but no position, skipped", verdict.id);
-            continue;
-        };
-        let (group, color) = if verdict.used {
-            (USED_GROUP, USED_COLOR)
-        } else {
-            (WIRELESS_GROUP, WIRELESS_COLOR)
-        };
-        doc.placemarks.push(Placemark {
-            name: pole.id.clone(),
+    let line =
+        |name: &str, group: &str, coords: &[(f64, f64)], color: &str, width: f64| Placemark {
+            name: name.to_string(),
             description: String::new(),
             group: group.to_string(),
             fields: BTreeMap::new(),
             style: Style {
-                icon_color: Some(color.to_string()),
-                icon_href: Some(ICONS[0].1.to_string()),
-                icon_scale: Some(0.8),
-                label_scale: Some(0.7),
+                line_color: Some(color.to_string()),
+                width: Some(width),
                 ..Default::default()
             },
-            geom: Geom::Point((pole.lon, pole.lat)),
-        });
+            geom: Geom::Line(coords.to_vec()),
+        };
+    for cable in cables.iter().filter(|cable| cable.coords.len() > 1) {
+        let color = cable.color.as_deref().map(crate::kml::to_kml_color);
+        let mut placemark = line(
+            &cable.name,
+            &lines,
+            &cable.coords,
+            color.as_deref().unwrap_or(CABLE_COLOR),
+            3.0,
+        );
+        let fields = &mut placemark.fields;
+        fields.insert(
+            say("Comprimento (m)", "Length (m)"),
+            format!("{:.1}", geo::ground_length(&cable.coords)),
+        );
+        if cable.poles > 0 {
+            fields.insert(say("Postes", "Poles"), cable.poles.to_string());
+            fields.insert(
+                say("Maior vão (m)", "Longest span (m)"),
+                format!("{:.1}", cable.longest_m),
+            );
+        }
+        if !cable.note.is_empty() {
+            fields.insert(say("Observação", "Note"), cable.note.clone());
+        }
+        doc.placemarks.push(placemark);
     }
+    for wanted in [true, false] {
+        for pole in poles.iter().filter(|pole| pole.used == wanted) {
+            let mut fields = BTreeMap::new();
+            fields.insert(say("Código", "Code"), pole.id.clone());
+            if !pole.city.is_empty() {
+                fields.insert(say("Cidade", "City"), pole.city.clone());
+            }
+            if !pole.cables.is_empty() {
+                fields.insert(say("Cabos", "Cables"), pole.cables.join(", "));
+            }
+            if !pole.note.is_empty() {
+                fields.insert(say("Observação", "Note"), pole.note.clone());
+            }
+            if let (Some((lon, lat)), Some(moved)) = (pole.registered, pole.moved_m()) {
+                fields.insert(
+                    say("Posição no cadastro", "Registered position"),
+                    format!("{lat:.7}, {lon:.7} ({moved:.1} m)"),
+                );
+            }
+            doc.placemarks.push(Placemark {
+                name: pole.label().to_string(),
+                description: String::new(),
+                group: if wanted { &used } else { &unused }.clone(),
+                fields,
+                style: Style {
+                    icon_color: Some(if wanted { USED_COLOR } else { UNUSED_COLOR }.to_string()),
+                    icon_href: Some(ICONS[0].1.to_string()),
+                    icon_scale: Some(if wanted { 0.8 } else { 0.5 }),
+                    label_scale: Some(if wanted { 0.7 } else { 0.0 }),
+                    ..Default::default()
+                },
+                geom: Geom::Point((pole.lon, pole.lat)),
+            });
+        }
+    }
+    for cable in cables {
+        if let Some(coords) = &cable.drawn {
+            doc.placemarks
+                .push(line(&cable.name, &drawn, coords, DRAWN_COLOR, 1.5));
+        }
+    }
+    doc.groups = [lines, used, unused, drawn]
+        .into_iter()
+        .filter(|group| doc.placemarks.iter().any(|pm| pm.group == *group))
+        .collect();
     doc
 }
 
-/// The KMZ file bytes for the pole verdicts.
-pub fn pole_kmz_bytes(verdicts: &[Verdict], poles: &[Pole]) -> anyhow::Result<Vec<u8>> {
-    kmz::to_kmz(&build_pole_doc(verdicts, poles), 7, None)
+pub fn kmz(
+    title: &str,
+    cables: &[OutCable],
+    poles: &[OutPole],
+    pt: bool,
+) -> anyhow::Result<Vec<u8>> {
+    kmz::to_kmz(&document(title, cables, poles, pt), 7, None)
+}
+
+/// The poles as a table that opens in Excel: `;` between cells, and commas in Portuguese numbers.
+pub fn table(poles: &[OutPole], pt: bool) -> Vec<u8> {
+    let number = |value: f64, digits: usize| {
+        let text = format!("{value:.digits$}");
+        if pt { text.replace('.', ",") } else { text }
+    };
+    let cell = |text: &str| {
+        // A leading = + - @ would run as a formula.
+        let text = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+            format!("'{text}")
+        } else {
+            text.to_string()
+        };
+        if text.contains(['"', ';', '\n', '\r']) {
+            format!("\"{}\"", text.replace('"', "\"\""))
+        } else {
+            text
+        }
+    };
+    let mut out = String::from("\u{feff}");
+    out += &pick(
+        pt,
+        "Código;Nome;Usado;Cabos;Cidade;Latitude;Longitude;Este;Norte;Fuso;Ajuste (m);Observação",
+        "Code;Name;Used;Cables;City;Latitude;Longitude;Easting;Northing;Zone;Moved (m);Note",
+    );
+    out += "\r\n";
+    for pole in poles {
+        let (zone, south) = (geo::zone_of(pole.lon), pole.lat < 0.0);
+        let (east, north) = geo::sirgas_to_utm(pole.lat, pole.lon, zone, south, Datum::default());
+        let row = [
+            cell(&pole.id),
+            cell(&pole.name),
+            pick(
+                pt,
+                if pole.used { "Sim" } else { "Não" },
+                if pole.used { "Yes" } else { "No" },
+            ),
+            cell(&pole.cables.join(", ")),
+            cell(&pole.city),
+            number(pole.lat, 7),
+            number(pole.lon, 7),
+            number(east, 2),
+            number(north, 2),
+            format!("{zone}{}", if south { "S" } else { "N" }),
+            pole.moved_m().map(|m| number(m, 1)).unwrap_or_default(),
+            cell(&pole.note),
+        ];
+        out += &row.join(";");
+        out += "\r\n";
+    }
+    out.into_bytes()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn fixture() -> (Vec<Verdict>, Vec<Pole>) {
-        let poles = vec![
-            Pole {
-                id: "P1".into(),
-                lon: -46.6,
-                lat: -23.5,
-                municipality: 0,
+    fn fixture() -> (Vec<OutCable>, Vec<OutPole>) {
+        let cable = OutCable {
+            name: "Backbone".into(),
+            coords: vec![(-44.98, -19.87), (-44.97, -19.87)],
+            drawn: Some(vec![(-44.98, -19.8701), (-44.97, -19.8701)]),
+            poles: 2,
+            longest_m: 38.0,
+            ..Default::default()
+        };
+        let pole = |id: &str, used| OutPole {
+            id: id.into(),
+            lon: -44.975,
+            lat: -19.87,
+            used,
+            cables: if used {
+                vec!["Backbone".into()]
+            } else {
+                vec![]
             },
-            Pole {
-                id: "P2".into(),
-                lon: -46.59,
-                lat: -23.51,
-                municipality: 0,
-            },
-        ];
-        let verdicts = vec![
-            Verdict {
-                id: "P1".into(),
-                used: true,
-                cable_distance_m: Some(3.0),
-            },
-            Verdict {
-                id: "P2".into(),
-                used: false,
-                cable_distance_m: None,
-            },
-        ];
-        (verdicts, poles)
+            ..Default::default()
+        };
+        let mut first = pole("P1", true);
+        first.registered = Some((-44.975, -19.8701));
+        (vec![cable], vec![first, pole("P2", false)])
     }
 
     #[test]
-    fn splits_poles_into_two_groups() {
-        let (verdicts, poles) = fixture();
-        let doc = build_pole_doc(&verdicts, &poles);
-        assert_eq!(doc.groups, vec!["Postes usados", "Postes sem fio"]);
-        let count = |group: &str| doc.placemarks.iter().filter(|pm| pm.group == group).count();
-        assert_eq!(count("Postes usados"), 1);
-        assert_eq!(count("Postes sem fio"), 1);
-        assert_eq!(doc.placemarks[0].name, "P1");
-        assert_eq!(doc.placemarks[1].name, "P2");
-        assert_eq!(doc.placemarks[1].geom, Geom::Point((-46.59, -23.51)));
+    fn the_kmz_has_the_cables_and_the_poles() {
+        let (cables, poles) = fixture();
+        let bytes = kmz("Projeto", &cables, &poles, true).unwrap();
+        let doc = kmz::parse(&crate::kml::read_bytes(&bytes).unwrap(), "x").unwrap();
+        assert_eq!(
+            doc.groups,
+            [
+                "Cabos",
+                "Postes usados",
+                "Postes sem fio",
+                "Cabos como desenhados"
+            ]
+        );
+        let cable = &doc.placemarks[0];
+        assert_eq!(cable.name, "Backbone");
+        assert_eq!(cable.geom, Geom::Line(cables[0].coords.clone()));
+        assert!(cable.fields["Comprimento (m)"].starts_with("104"));
+        let pole = &doc.placemarks[1];
+        assert_eq!(pole.fields["Cabos"], "Backbone");
+        assert!(pole.fields["Posição no cadastro"].contains("11.1 m"));
     }
 
     #[test]
-    fn kmz_bytes_are_a_zip() {
-        let (verdicts, poles) = fixture();
-        let bytes = pole_kmz_bytes(&verdicts, &poles).unwrap();
-        assert!(bytes.starts_with(b"PK"));
+    fn empty_folders_are_left_out() {
+        let (_, poles) = fixture();
+        assert_eq!(
+            document("x", &[], &poles[..1], false).groups,
+            ["Used poles"]
+        );
     }
 
     #[test]
-    fn verdict_with_unknown_id_gets_no_placemark() {
-        let (mut verdicts, poles) = fixture();
-        verdicts.push(Verdict {
-            id: "P9".into(),
-            used: true,
-            cable_distance_m: Some(1.0),
-        });
-        let doc = build_pole_doc(&verdicts, &poles);
-        assert_eq!(doc.placemarks.len(), 2);
-        assert!(doc.placemarks.iter().all(|pm| pm.name != "P9"));
-    }
-
-    #[test]
-    fn empty_input_gives_no_placemarks_and_no_folders() {
-        let doc = build_pole_doc(&[], &[]);
-        assert!(doc.placemarks.is_empty());
-        assert_eq!(doc.groups, vec!["Postes usados", "Postes sem fio"]);
-        let bytes = pole_kmz_bytes(&[], &[]).unwrap();
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-        let mut kml_text = String::new();
-        std::io::Read::read_to_string(&mut archive.by_name("doc.kml").unwrap(), &mut kml_text)
-            .unwrap();
-        assert_eq!(kml_text.matches("<Placemark>").count(), 0);
-        assert_eq!(kml_text.matches("<Folder>").count(), 0);
-    }
-
-    #[test]
-    fn the_two_groups_have_different_colour_styles() {
-        let (verdicts, poles) = fixture();
-        let doc = build_pole_doc(&verdicts, &poles);
-        let used_style = &doc.placemarks[0].style;
-        let wireless_style = &doc.placemarks[1].style;
-        assert_eq!(used_style.icon_color.as_deref(), Some(USED_COLOR));
-        assert_eq!(wireless_style.icon_color.as_deref(), Some(WIRELESS_COLOR));
-        assert_ne!(used_style, wireless_style);
-    }
-
-    #[test]
-    fn three_poles_give_three_placemarks_in_kml() {
-        let poles = vec![
-            Pole {
-                id: "P1".into(),
-                lon: -46.6,
-                lat: -23.5,
-                municipality: 0,
-            },
-            Pole {
-                id: "P2".into(),
-                lon: -46.59,
-                lat: -23.51,
-                municipality: 0,
-            },
-            Pole {
-                id: "P3".into(),
-                lon: -46.58,
-                lat: -23.52,
-                municipality: 0,
-            },
-        ];
-        let verdicts = vec![
-            Verdict {
-                id: "P1".into(),
-                used: true,
-                cable_distance_m: Some(2.0),
-            },
-            Verdict {
-                id: "P2".into(),
-                used: false,
-                cable_distance_m: None,
-            },
-            Verdict {
-                id: "P3".into(),
-                used: true,
-                cable_distance_m: Some(4.0),
-            },
-        ];
-        let doc = build_pole_doc(&verdicts, &poles);
-        assert_eq!(doc.placemarks.len(), 3);
-
-        let bytes = pole_kmz_bytes(&verdicts, &poles).unwrap();
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-        let mut kml_text = String::new();
-        std::io::Read::read_to_string(&mut archive.by_name("doc.kml").unwrap(), &mut kml_text)
-            .unwrap();
-        assert_eq!(kml_text.matches("<Placemark>").count(), 3);
+    fn the_table_opens_in_excel_and_runs_no_formula() {
+        let (_, mut poles) = fixture();
+        poles[0].note = "=1+1;\"x\"".into();
+        let text = String::from_utf8(table(&poles, true)).unwrap();
+        let rows: Vec<&str> = text.lines().collect();
+        assert!(rows[0].starts_with("\u{feff}Código;"));
+        assert_eq!(rows.len(), 3);
+        assert!(rows[1].contains("-19,8700000"));
+        assert!(
+            rows[1].ends_with(";11,1;\"'=1+1;\"\"x\"\"\""),
+            "{}",
+            rows[1]
+        );
     }
 }

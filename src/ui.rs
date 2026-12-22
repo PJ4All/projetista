@@ -24,6 +24,7 @@ use std::time::Duration;
 
 const PAGE: &str = include_str!("ui/index.html");
 const APP_JS: &str = include_str!("ui/app.js");
+const POLES_JS: &str = include_str!("ui/poles.js");
 const I18N_JS: &str = include_str!("ui/i18n.js");
 const ICONS_JS: &str = include_str!("ui/icons.js");
 const LEAFLET_JS: &str = include_str!("ui/vendor/leaflet/leaflet.js");
@@ -76,6 +77,8 @@ fn error_code(msg: &str) -> Option<String> {
 struct State {
     files: HashMap<u64, PathBuf>,
     drawings: HashMap<u64, Drawing>,
+    /// The streets of the last area worked on.
+    streets: Option<(u64, Arc<crate::streets::Streets>)>,
     dir: PathBuf,
     quit: bool,
 }
@@ -134,6 +137,7 @@ pub fn asset(path: &str) -> Option<(&'static [u8], &'static str)> {
     Some(match path {
         "/" | "/index.html" => (PAGE.as_bytes(), "text/html; charset=utf-8"),
         "/app.js" => (APP_JS.as_bytes(), js),
+        "/poles.js" => (POLES_JS.as_bytes(), js),
         "/i18n.js" => (I18N_JS.as_bytes(), js),
         "/icons.js" => (ICONS_JS.as_bytes(), js),
         "/vendor/leaflet/leaflet.js" => (LEAFLET_JS.as_bytes(), js),
@@ -377,6 +381,22 @@ impl State {
         self.files.insert(key, p.clone());
         Ok(p)
     }
+    fn streets(
+        &mut self,
+        lines: &[Vec<(f64, f64)>],
+        zone: u8,
+        south: bool,
+    ) -> Result<Arc<crate::streets::Streets>> {
+        let key = hash(&format!("{:?}{zone}{south}", crate::osm::tiles(lines)));
+        if let Some((_, known)) = self.streets.as_ref().filter(|kept| kept.0 == key) {
+            return Ok(known.clone());
+        }
+        crate::bdgd::report("streets", 0, 0);
+        let found = crate::osm::streets_along(lines, &crate::bdgd::cache_dir())?;
+        let streets = Arc::new(crate::streets::Streets::new(&found, zone, south));
+        self.streets = Some((key, streets.clone()));
+        Ok(streets)
+    }
     fn drawing(&mut self, u: &Upload) -> Result<Drawing> {
         let key = u.key();
         if let Some(d) = self.drawings.get(&key) {
@@ -425,21 +445,6 @@ fn work_zone(lines: &[Vec<(f64, f64)>]) -> (u8, bool) {
     }
     let zone = (((lon / n + 180.0) / 6.0).floor() as i64 + 1).clamp(1, 60) as u8;
     (zone, lat / n < 0.0)
-}
-
-fn json_poles(v: &Value) -> Vec<crate::poles::Pole> {
-    v["poles"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .map(|item| crate::poles::Pole {
-            id: item["id"].as_str().unwrap_or_default().to_string(),
-            lon: item["lon"].as_f64().unwrap_or_default(),
-            lat: item["lat"].as_f64().unwrap_or_default(),
-            municipality: item["mun"].as_u64().unwrap_or_default() as u32,
-        })
-        .collect()
 }
 
 fn download(name: &str, bytes: &[u8]) -> Value {
@@ -602,9 +607,11 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
             let mut names: Vec<String> = Vec::new();
             let mut lines: Vec<Vec<(f64, f64)>> = Vec::new();
             for placemark in &cable_doc.placemarks {
-                if let crate::kmz::Geom::Line(points) = &placemark.geom {
-                    names.push(placemark.name.clone());
-                    lines.push(points.clone());
+                for points in placemark.geom.lines() {
+                    if points.len() > 1 {
+                        names.push(placemark.name.clone());
+                        lines.push(points.clone());
+                    }
                 }
             }
             if lines.is_empty() {
@@ -617,7 +624,7 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
             }
             let pole_json: Vec<Value> = poles
                 .iter()
-                .map(|pole| json!({"id": pole.id, "lon": pole.lon, "lat": pole.lat, "mun": pole.municipality}))
+                .map(|pole| json!({"id": pole.id, "lon": pole.lon, "lat": pole.lat, "mun": pole.municipality, "rural": pole.rural}))
                 .collect();
             // The towns the poles are in, the one with most poles first, so a backbone that
             // crosses several can be kept to some of them.
@@ -658,100 +665,84 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
                 .collect();
             Ok(json!({"pieces": pieces}))
         }
-        "poles/snap" => {
-            let mut lines: Vec<Vec<(f64, f64)>> = serde_json::from_value(v["lines"].clone())
-                .context("NO_CABLES: send the cable lines first")?;
+        "poles/solve" => {
+            let request: crate::pole_project::Request =
+                serde_json::from_value(v).context("NO_CABLES: send the cables first")?;
+            let lines: Vec<Vec<(f64, f64)>> =
+                request.cables.iter().map(|c| c.coords.clone()).collect();
             if lines.is_empty() {
-                bail!("NO_CABLES: the cables file has no lines");
+                bail!("NO_CABLES: there are no cables");
             }
-            let (zone, southern) = work_zone(&lines);
-            let offset_m = v["offset_m"].as_f64();
-            let margin = 0.002;
-            let all_points: Vec<(f64, f64)> = lines.iter().flatten().copied().collect();
-            let south = all_points
-                .iter()
-                .map(|point| point.1)
-                .fold(f64::INFINITY, f64::min)
-                - margin;
-            let north = all_points
-                .iter()
-                .map(|point| point.1)
-                .fold(f64::NEG_INFINITY, f64::max)
-                + margin;
-            let west = all_points
-                .iter()
-                .map(|point| point.0)
-                .fold(f64::INFINITY, f64::min)
-                - margin;
-            let east = all_points
-                .iter()
-                .map(|point| point.0)
-                .fold(f64::NEG_INFINITY, f64::max)
-                + margin;
-            let cache_dir = std::env::temp_dir().join("projetista");
-            std::fs::create_dir_all(&cache_dir)?;
-            let cache_path = cache_dir.join(format!("streets_{south}_{west}_{north}_{east}.json"));
-            let streets = crate::osm::fetch_streets(south, west, north, east, &cache_path)
-                .map_err(|error| anyhow::anyhow!("OSM_UNAVAILABLE: {error}"))?;
-            if streets.is_empty() {
-                bail!("NO_STREETS: no OpenStreetMap streets in this area");
-            }
-            for line in lines.iter_mut() {
-                *line = crate::snap::snap_cable(line, &streets, zone, southern, offset_m);
-            }
-            Ok(json!({"lines": lines, "streets": streets.len()}))
-        }
-        "poles/link" => {
-            let lines: Vec<Vec<(f64, f64)>> = serde_json::from_value(v["lines"].clone())
-                .context("NO_CABLES: send the cable lines first")?;
-            let poles = json_poles(&v);
             let (zone, south) = work_zone(&lines);
-            let reach_m = v["reach_m"].as_f64().unwrap_or(crate::poles::REACH_M);
-            // Wires tied to the pole they hang from: `cable` is a line index, `pole` a pole ID.
-            let anchors: Vec<crate::poles::Anchor> = v["anchors"]
-                .as_array()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(|item| {
-                            let cable = item["cable"].as_u64()? as usize;
-                            let pole = poles
-                                .iter()
-                                .position(|p| Some(p.id.as_str()) == item["pole"].as_str())?;
-                            Some(crate::poles::Anchor { cable, pole })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let crate::poles::Link { verdicts, bare_m } =
-                crate::poles::link(&poles, &lines, zone, south, reach_m, &anchors);
-            let used = verdicts.iter().filter(|verdict| verdict.used).count();
-            let verdict_json: Vec<Value> = verdicts
-                .iter()
-                .map(|verdict| json!({"id": verdict.id, "used": verdict.used, "cable_distance_m": verdict.cable_distance_m}))
-                .collect();
-            Ok(json!({
-                "verdicts": verdict_json,
-                "bare_m": bare_m,
-                "used": used,
-                "unused": verdicts.len() - used,
-            }))
+            let wanted = request.kerb || request.cables.iter().any(|cable| !cable.as_drawn);
+            // Without the streets the poles can still be linked, to the cables as drawn.
+            let mut trouble = None;
+            let mut streets = Arc::new(crate::streets::Streets::new(&[], zone, south));
+            if wanted {
+                match st.streets(&lines, zone, south) {
+                    Ok(found) if found.is_empty() => trouble = Some("NO_STREETS"),
+                    Ok(found) => streets = found,
+                    Err(error) => {
+                        eprintln!("streets: {error:#}");
+                        trouble = Some("OSM_UNAVAILABLE");
+                    }
+                }
+            }
+            crate::bdgd::report("link", 0, 0);
+            let answer = crate::pole_project::solve(&request, &streets, zone, south);
+            crate::bdgd::report("", 0, 0);
+            let mut out = serde_json::to_value(answer)?;
+            out["trouble"] = json!(trouble);
+            Ok(out)
         }
         "poles/export" => {
-            let poles = json_poles(&v);
-            let verdicts: Vec<crate::poles::Verdict> = v["verdicts"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-                .iter()
-                .map(|item| crate::poles::Verdict {
-                    id: item["id"].as_str().unwrap_or_default().to_string(),
-                    used: item["used"].as_bool().unwrap_or(false),
-                    cable_distance_m: item["cable_distance_m"].as_f64(),
-                })
-                .collect();
-            let bytes = crate::pole_kmz::pole_kmz_bytes(&verdicts, &poles)?;
-            Ok(json!({"file": download("postes.kmz", &bytes)}))
+            use crate::pole_kmz::{OutCable, OutPole};
+            let title = s(&v, "title").unwrap_or_else(|| "Postes".into());
+            let pt = v["lang"].as_str() == Some("pt");
+            let cables: Vec<OutCable> =
+                serde_json::from_value(v["cables"].clone()).unwrap_or_default();
+            let poles: Vec<OutPole> =
+                serde_json::from_value(v["poles"].clone()).unwrap_or_default();
+            let (ending, bytes) = match v["format"].as_str() {
+                Some("csv") => ("csv", crate::pole_kmz::table(&poles, pt)),
+                _ => ("kmz", crate::pole_kmz::kmz(&title, &cables, &poles, pt)?),
+            };
+            Ok(json!({"file": download(&format!("{}.{ending}", safe_name(&title)), &bytes)}))
+        }
+        // The project is the page's own: it is only kept and handed back.
+        "poles/open" => {
+            let text = std::fs::read_to_string(st.save(&upload(&v, "file")?)?)
+                .context("BAD_PROJECT: this is not a Projetista project")?;
+            let project: Value = serde_json::from_str(&text)
+                .context("BAD_PROJECT: this is not a Projetista project")?;
+            if project["projetista"] != "poles" {
+                bail!("BAD_PROJECT: this is not a Projetista project");
+            }
+            Ok(json!({"project": project}))
+        }
+        "poles/keep" => {
+            let file = crate::bdgd::cache_dir().join("last-poles.json");
+            if v["project"].is_null() {
+                let _ = std::fs::remove_file(file);
+            } else {
+                std::fs::create_dir_all(crate::bdgd::cache_dir())?;
+                let partial = file.with_extension("part");
+                std::fs::write(&partial, v["project"].to_string())?;
+                std::fs::rename(partial, file)?;
+            }
+            Ok(json!({}))
+        }
+        "poles/last" => {
+            let project = std::fs::read_to_string(crate::bdgd::cache_dir().join("last-poles.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .unwrap_or(Value::Null);
+            // Only what the start screen shows, unless the whole project is asked for.
+            Ok(if v["whole"].as_bool() == Some(true) || project.is_null() {
+                json!({"project": project})
+            } else {
+                json!({"project": {"title": project["title"], "saved": project["saved"]}})
+            })
         }
         "slides/info" => {
             let u = upload(&v, "template")?;
@@ -970,7 +961,7 @@ mod tests {
         assert_eq!(out["stage"], "");
         assert_eq!(out["total"], 0);
         assert!(unlocked("poles/load").is_none());
-        assert!(unlocked("poles/snap").is_none());
+        assert!(unlocked("poles/solve").is_none());
     }
 
     #[test]

@@ -51,3 +51,14 @@ fn poles_of_another_distributor_come_from_its_bdgd() {
             && pole.lat <= SAO_JOSE_BOX[3] + 0.001
     }));
 }
+
+/// Cemig-D (agent code 4950) in Itaúna (IBGE 3133808), without asking the ANEEL map.
+#[test]
+#[ignore = "needs the network"]
+fn poles_of_a_known_distributor_need_only_arcgis() {
+    let cache = std::env::temp_dir().join("projetista-bdgd-test");
+    let poles = bdgd::poles_of(4950, &[3133808].into(), ITAUNA_CABLES, &cache).expect("poles");
+    println!("Itaúna, from ArcGIS alone: {}", poles.len());
+    assert!(poles.len() > 5_000);
+    assert!(poles.iter().all(|pole| pole.municipality == 3133808));
+}

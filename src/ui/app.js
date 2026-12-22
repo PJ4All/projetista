@@ -204,9 +204,9 @@ window.addEventListener('drop', e => {
 function routeFile(f) {
   if (!f) return;
   const ext = f.name.split('.').pop().toLowerCase();
-  const kmz = current() === 'map' ? ['map', 'map-drop'] : ['edit', 'edit-drop'];
+  const kmz = current() === 'map' ? ['map', 'map-drop'] : current() === 'poles' ? ['poles', 'poles-cables'] : ['edit', 'edit-drop'];
   const table = current() === 'ppt' ? ['ppt', 'ppt-data'] : ['tools', 'pt-drop'];
-  const r = {dwg: ['cad', 'cad-drop'], dxf: ['cad', 'cad-drop'], kmz, kml: kmz, pptx: ['ppt', 'ppt-template'], csv: table, json: table, txt: table}[ext];
+  const r = {dwg: ['cad', 'cad-drop'], dxf: ['cad', 'cad-drop'], kmz, kml: kmz, pptx: ['ppt', 'ppt-template'], projetista: ['poles', 'poles-cables'], csv: table, json: table, txt: table}[ext];
   if (!r) return toast(t('drop.unknown', {ext}), true);
   show(r[0]); zones[r[1]].use(f);
 }
@@ -1414,337 +1414,6 @@ $('#map-go').onclick = e => busy(e.currentTarget, async () => {
 });
 rerenders.push(() => { if (rules.length) paintRules(); });
 
-// ================================================================== Poles
-// A guided flow, one stage at a time: 1 load, 2 drop cables, 3 align to the streets,
-// 4 link the poles to the cables, 5 check and export. The panel shows the stage; the map its drawing.
-const polView = new Viewer('poles-map');
-polView.blocked = () => true; // a click on the map belongs to this flow, not to the popup
-dropzone('poles-cables', () => {});
-const POLE_SECTIONS = ['poles-s1', 'poles-s2', 'poles-s3', 'poles-s4', 'poles-s5'];
-const POLE_COLOR = {cable: '#2563eb', grey: '#9ca3af', orange: '#f97316', used: '#00c800', unused: '#ff0000'};
-const pole = {
-  stage: 1,
-  all: {lines: [], names: [], poles: []}, // from poles/load, before the towns are chosen
-  cities: [], chosen: new Set(),    // towns the poles are in, and the ones kept (IBGE codes)
-  lines: [], names: [], poles: [],  // the cables and poles of the kept towns
-  removed: new Set(), undo: [],     // stage 2: dropped cable indexes; one array per action
-  kept: [], snapped: [], streets: 0, // stage 3: the kept cables and their aligned lines (same order)
-  off: new Set(),                   // stage 3: positions in `snapped` the user dropped
-  asDrawn: new Set(),               // stage 3: positions kept as drawn instead of aligned
-  aligned: false,                   // stage 3: false when the cables were kept as drawn, unaligned
-  fixing: false,                    // stage 3: 'Fix' mode, where clicks drop cables
-  verdicts: [], bare: 0,            // stage 4: poles/link result
-  overrides: new Map(),             // stage 4 and 5: manual pole flips, pole id -> used
-  anchors: new Map(),               // stage 4: wires tied to their pole, cable index -> pole id
-  anchorMode: false, anchorPending: null, // stage 4: 'Link a wire' mode, and the cable picked first
-};
-
-function poleNumber(value, maxDigits = 0) { return Number(value).toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en', {maximumFractionDigits: maxDigits}); }
-function poleKeptIndexes() { return pole.lines.map((coords, index) => index).filter(index => !pole.removed.has(index)); }
-function poleAt(position) { return pole.asDrawn.has(position) ? pole.lines[pole.kept[position]] : pole.snapped[position]; }
-function poleFinalLines() { return pole.snapped.map((coords, position) => poleAt(position)).filter((coords, position) => !pole.off.has(position)); }
-// Final used flag of each pole: the manual flip if there is one, else the automatic verdict.
-function poleUsedMap() {
-  const auto = new Map(pole.verdicts.map(verdict => [verdict.id, verdict.used]));
-  const usedMap = new Map();
-  pole.poles.forEach(item => usedMap.set(item.id, pole.overrides.has(item.id) ? pole.overrides.get(item.id) : !!auto.get(item.id)));
-  return usedMap;
-}
-function poleLine(coords, properties) { return {type: 'Feature', geometry: {type: 'LineString', coordinates: coords}, properties}; }
-function poleDot(item, used) {
-  return {type: 'Feature', geometry: {type: 'Point', coordinates: [item.lon, item.lat]},
-    properties: {kind: 'pole', index: item.id, _name: t('poles.pole') + ' ' + item.id, _group: t(used ? 'poles.used' : 'poles.unused'),
-      _color: used ? POLE_COLOR.used : POLE_COLOR.unused, _width: 1}};
-}
-
-// Draws the features and wires the clicks: Leaflet layers are rebuilt on every show.
-// The icon of each pole layer in the layers panel, by its translation key.
-const POLE_ICONS = {cables: 'route', removed: 'x', original: 'route', adjusted: 'move', as_drawn: 'route', dropped: 'x', used: 'circle-check', unused: 'x', cities: 'map'};
-function poleShow(features, groupNames, fit) {
-  polView.icons = Object.fromEntries(Object.entries(POLE_ICONS).map(([key, ic]) => [t('poles.' + key), ic]));
-  polView.noFit = new Set([t('poles.cities')]);
-  const groups = groupNames.map(name => ({name, count: features.filter(feature => feature.properties._group === name).length, kinds: {}}));
-  polView.show({type: 'FeatureCollection', features}, groups, {fit: fit && features.length > 0});
-  if (polView.layers) polView.layers.forEach(layer => layer.on('click', event => poleClick(event.layer.feature)));
-}
-const POLE_CITY = '#8b5cf6';
-function poleCityFeatures() {
-  if (pole.cities.length < 2) return [];
-  return pole.cities.filter(city => city.outline.length).map(city => {
-    const kept = pole.chosen.has(city.code);
-    return {type: 'Feature', geometry: {type: 'Polygon', coordinates: city.outline},
-      properties: {kind: 'city', index: city.code, _name: city.name + (city.uf ? ' - ' + city.uf : ''), _group: t('poles.cities'),
-        _color: kept ? POLE_CITY : POLE_COLOR.grey, _width: kept ? 2 : 1, _fill_opacity: kept ? .07 : 0}};
-  });
-}
-function poleDrawCables(fit) {
-  const features = poleCityFeatures();
-  features.push(...pole.lines.map((coords, index) => {
-    const removed = pole.removed.has(index);
-    return poleLine(coords, {kind: 'cable', index, _name: pole.names[index] || '', _group: t(removed ? 'poles.removed' : 'poles.cables'),
-      _color: removed ? POLE_COLOR.grey : POLE_COLOR.cable, _width: 2});
-  }));
-  poleShow(features, [t('poles.cables'), t('poles.removed'), ...(pole.cities.length > 1 ? [t('poles.cities')] : [])], fit);
-}
-// A cable kept as drawn shows only its original line, in blue; an aligned one the grey original
-// under the orange aligned line. A click on either switches it.
-function poleDrawAlign(fit) {
-  const features = [];
-  pole.kept.forEach((index, position) => {
-    if (pole.asDrawn.has(position) || pole.off.has(position)) return;
-    features.push(poleLine(pole.lines[index], {kind: 'original', index: position, _name: pole.names[index] || '',
-      _group: t('poles.original'), _color: POLE_COLOR.grey, _width: 1.5}));
-  });
-  pole.kept.forEach((index, position) => {
-    const dropped = pole.off.has(position), asDrawn = pole.asDrawn.has(position);
-    const group = dropped ? 'poles.dropped' : asDrawn ? 'poles.as_drawn' : 'poles.adjusted';
-    features.push(poleLine(poleAt(position), {kind: 'adjusted', index: position, _name: pole.names[index] || '', _group: t(group),
-      _color: dropped ? POLE_COLOR.grey : asDrawn ? POLE_COLOR.cable : POLE_COLOR.orange, _width: 3}));
-  });
-  poleShow(features, [t('poles.original'), t('poles.adjusted'), t('poles.as_drawn'), t('poles.dropped')], fit);
-  const all = pole.kept.length > 0 && pole.kept.every((index, position) => pole.asDrawn.has(position) || pole.off.has(position));
-  $('#poles-revert-all span').textContent = t(all ? 'poles.align_all' : 'poles.revert_all');
-}
-function poleDrawLinked(fit) {
-  const verify = pole.stage === 5;
-  const usedMap = poleUsedMap();
-  const features = poleFinalLines().map((coords, index) => poleLine(coords, {kind: 'cable', index, _name: '',
-    _group: t(verify ? 'poles.cables' : 'poles.adjusted'), _color: verify ? POLE_COLOR.grey : POLE_COLOR.orange,
-    _width: pole.anchorPending === index || pole.anchors.has(index) ? 5 : 2.5}));
-  pole.poles.forEach(item => features.push(poleDot(item, usedMap.get(item.id))));
-  poleShow(features, [t(verify ? 'poles.cables' : 'poles.adjusted'), t('poles.used'), t('poles.unused')], fit);
-}
-
-// Redraws the stage. `fit` frames the drawing; clicks pass false so the view stays where it is.
-function poleRefresh(fit) {
-  if (pole.lines.length) {
-    if (pole.stage <= 2) poleDrawCables(fit);
-    else if (pole.stage === 3) poleDrawAlign(fit);
-    else if (pole.snapped.length) poleDrawLinked(fit);
-  }
-  poleInfo();
-}
-function poleInfo() {
-  const stage = pole.stage;
-  let text = '';
-  if (stage === 1 && pole.lines.length) text = t('poles.info_loaded', {cables: poleNumber(pole.lines.length), poles: poleNumber(pole.poles.length)});
-  if (stage === 2) text = t('poles.info_cables', {kept: poleNumber(poleKeptIndexes().length), removed: poleNumber(pole.removed.size)}) +
-    (pole.cities.length > 1 ? ' · ' + t('poles.info_poles', {poles: poleNumber(pole.poles.length)}) : '');
-  if (stage === 3) text = t('poles.info_streets', {streets: poleNumber(pole.streets), dropped: poleNumber(pole.off.size)}) +
-    ' · ' + t('poles.info_as_drawn', {n: poleNumber(pole.asDrawn.size)});
-  if (stage === 4 && pole.anchorMode) {
-    text = pole.anchorPending != null ? t('poles.anchor_pending') : t('poles.anchor_on', {linked: poleNumber(pole.anchors.size)});
-  } else if (stage >= 4 && pole.verdicts.length) {
-    const usedMap = poleUsedMap();
-    const used = [...usedMap.values()].filter(Boolean).length;
-    text = t('poles.info_link', {used: poleNumber(used), unused: poleNumber(usedMap.size - used), bare: poleNumber(pole.bare)});
-  }
-  $('#poles-info').textContent = text;
-  $$('#poles-steps li').forEach((item, position) => {
-    item.querySelector('.n').classList.toggle('y', position + 1 <= stage);
-    if (position + 1 === stage) item.setAttribute('aria-current', 'step');
-    else item.removeAttribute('aria-current');
-  });
-  $('#poles-fix').classList.toggle('on', pole.fixing);
-  $('#poles-anchor').classList.toggle('on', pole.anchorMode);
-}
-function poleGo(stage) {
-  pole.stage = stage;
-  if (stage !== 3) pole.fixing = false;
-  if (stage !== 4) { pole.anchorMode = false; pole.anchorPending = null; }
-  POLE_SECTIONS.forEach((id, position) => { $('#' + id).style.display = position + 1 === stage ? '' : 'none'; });
-  poleRefresh(true);
-}
-
-// Clicks on the map, by what was clicked and the stage.
-function poleClick(feature) {
-  if (!feature) return;
-  const kind = feature.properties.kind, index = feature.properties.index;
-  if (pole.stage === 2 && kind === 'cable') {
-    if (pole.removed.has(index)) pole.removed.delete(index);
-    else { pole.removed.add(index); pole.undo.push([index]); }
-    return poleRefresh(false);
-  }
-  if (pole.stage === 3 && pole.fixing && kind === 'adjusted') {
-    // The cable indexes change when a cable is dropped: the links made so far no longer apply.
-    pole.anchors.clear(); pole.anchorPending = null;
-    if (pole.off.has(index)) pole.off.delete(index); else pole.off.add(index);
-    return poleRefresh(false);
-  }
-  if (pole.stage === 3 && !pole.fixing && (kind === 'adjusted' || kind === 'original') && !pole.off.has(index)) {
-    // Through hills or woods there is no street to follow: that cable stays as it was drawn.
-    if (pole.asDrawn.has(index)) pole.asDrawn.delete(index); else pole.asDrawn.add(index);
-    return poleRefresh(false);
-  }
-  if (pole.stage === 4 && pole.anchorMode) {
-    // A wire is picked, then the pole it hangs from. Picking a linked wire again unlinks it.
-    if (kind === 'cable') {
-      if (pole.anchors.has(index)) pole.anchors.delete(index);
-      else pole.anchorPending = pole.anchorPending === index ? null : index;
-      return poleRefresh(false);
-    }
-    if (kind === 'pole' && pole.anchorPending != null) {
-      pole.anchors.set(pole.anchorPending, index);
-      pole.anchorPending = null;
-      return poleRefresh(false);
-    }
-    return;
-  }
-  if ((pole.stage === 4 || pole.stage === 5) && kind === 'pole') {
-    pole.overrides.set(index, !poleUsedMap().get(index));
-    poleRefresh(false);
-  }
-}
-async function poleSnap(offset) {
-  const kept = poleKeptIndexes();
-  const j = await api('poles/snap', {lines: kept.map(index => pole.lines[index]), offset_m: offset});
-  // Centring again keeps the cables kept as drawn or dropped; new cables start over.
-  const same = kept.length === pole.kept.length && kept.every((index, position) => pole.kept[position] === index);
-  Object.assign(pole, {kept, snapped: j.lines, streets: j.streets, aligned: true, fixing: false, verdicts: [], bare: 0, overrides: new Map(),
-    off: same ? pole.off : new Set(), asDrawn: same && pole.aligned ? pole.asDrawn : new Set(),
-    anchors: new Map(), anchorMode: false, anchorPending: null});
-}
-// Skips aligning: every cable stays as drawn.
-function poleKeepAsDrawn() {
-  const kept = poleKeptIndexes();
-  Object.assign(pole, {kept, snapped: kept.map(index => pole.lines[index]), streets: 0, aligned: false, off: new Set(),
-    asDrawn: new Set(kept.map((index, position) => position)), fixing: false, verdicts: [], bare: 0, overrides: new Map(),
-    anchors: new Map(), anchorMode: false, anchorPending: null});
-}
-
-// The towns: only the poles in the kept towns, and the cables cut at their limits.
-function poleCitiesList() {
-  const box = $('#poles-cities');
-  box.hidden = pole.cities.length < 2;
-  if (box.hidden) return;
-  $('#poles-cities-list').innerHTML = pole.cities.map(city =>
-    `<label class="check"><input type="checkbox" data-city="${city.code}" ${pole.chosen.has(city.code) ? 'checked' : ''}>` +
-    `<span>${esc(city.name)}${city.uf ? ' - ' + esc(city.uf) : ''} <span class="muted">· ${esc(t('poles.city_poles', {n: poleNumber(city.poles)}))}</span></span></label>`).join('');
-  $$('#poles-cities-list input').forEach(input => input.onchange = () => {
-    const code = Number(input.dataset.city), chosen = new Set(pole.chosen);
-    if (input.checked) chosen.add(code); else chosen.delete(code);
-    poleChooseCities(chosen);
-  });
-}
-async function poleChooseCities(chosen) {
-  if (!chosen.size) { toast(t('err.NO_CITY'), true); return poleCitiesList(); }
-  const all = pole.cities.every(city => chosen.has(city.code));
-  let lines = pole.all.lines, names = pole.all.names;
-  if (!all) {
-    try {
-      const j = await api('poles/clip', {lines: pole.all.lines, cities: [...chosen]});
-      lines = j.pieces.map(piece => piece.coords);
-      names = j.pieces.map(piece => pole.all.names[piece.source] || '');
-    } catch (e) { toast(e.message, true); return poleCitiesList(); }
-  }
-  const poles = all ? pole.all.poles : pole.all.poles.filter(item => chosen.has(item.mun));
-  Object.assign(pole, {chosen, lines, names, poles, removed: new Set(), undo: [], kept: [], snapped: [], off: new Set(), asDrawn: new Set(),
-    verdicts: [], bare: 0, overrides: new Map(), anchors: new Map()});
-  poleCitiesList();
-  poleRefresh(true);
-}
-
-// Stage 1: load
-// The load request stays open until the poles are read, so the bar asks the server how far it got.
-function showPoleProgress() {
-  const bar = $('#poles-progress'), text = $('#poles-progress-text'), pct = $('#poles-progress-pct'), fill = $('#poles-progress-fill');
-  let stopped = false;
-  const tick = async () => {
-    let p;
-    try { p = await api('poles/progress', {}); } catch (e) { return; }
-    if (stopped) return;
-    text.textContent = p.stage ? t('poles.progress.' + p.stage) : t('poles.progress.start');
-    if (p.total > 0) {
-      const share = Math.min(1, p.done / p.total);
-      fill.classList.remove('indet'); fill.style.width = (share * 100).toFixed(1) + '%';
-      pct.textContent = Math.floor(share * 100) + '%';
-    } else {
-      fill.classList.add('indet'); fill.style.width = ''; pct.textContent = '';
-    }
-  };
-  bar.hidden = false;
-  tick();
-  const timer = setInterval(tick, 300);
-  return () => {
-    stopped = true; clearInterval(timer); bar.hidden = true;
-    fill.classList.remove('indet'); fill.style.width = '0%'; pct.textContent = '';
-  };
-}
-
-$('#poles-load').onclick = click => busy(click.currentTarget, async () => {
-  if (!files['poles-cables']) throw new Error(t('err.NO_FILE'));
-  const stop = showPoleProgress();
-  let j;
-  try { j = await api('poles/load', {cables: files['poles-cables']}); } finally { stop(); }
-  const cities = j.cities || [];
-  Object.assign(pole, {all: {lines: j.lines, names: j.names || [], poles: j.poles}, cities, chosen: new Set(cities.map(city => city.code)),
-    lines: j.lines, names: j.names || [], poles: j.poles, removed: new Set(), undo: [], kept: [], snapped: [],
-    streets: 0, off: new Set(), asDrawn: new Set(), aligned: false, fixing: false, verdicts: [], bare: 0, overrides: new Map(),
-    anchors: new Map(), anchorMode: false, anchorPending: null});
-  poleCitiesList();
-  poleGo(2);
-});
-// Stage 2: cables to remove
-$('#poles-filter-go').onclick = () => {
-  const prefix = $('#poles-filter').value.trim().toLowerCase();
-  if (!prefix) return;
-  const hits = poleKeptIndexes().filter(index => String(pole.names[index] || '').toLowerCase().startsWith(prefix));
-  if (!hits.length) return toast(t('poles.no_match'), true);
-  hits.forEach(index => pole.removed.add(index));
-  pole.undo.push(hits);
-  poleRefresh(false);
-};
-$('#poles-undo').onclick = () => {
-  const batch = pole.undo.pop();
-  if (!batch) return;
-  batch.forEach(index => pole.removed.delete(index));
-  poleRefresh(false);
-};
-$('#poles-cities-all').onclick = () => {
-  const every = pole.cities.every(city => pole.chosen.has(city.code));
-  if (!every) poleChooseCities(new Set(pole.cities.map(city => city.code)));
-};
-$('#poles-s2-back').onclick = () => poleGo(1);
-$('#poles-align').onclick = click => busy(click.currentTarget, async () => { await poleSnap(null); poleGo(3); });
-$('#poles-asis').onclick = () => { poleKeepAsDrawn(); poleGo(4); };
-// Stage 3: check the aligned cables
-$('#poles-fix').onclick = () => { pole.fixing = !pole.fixing; poleRefresh(false); };
-$('#poles-center').onclick = click => busy(click.currentTarget, async () => { await poleSnap(0); poleRefresh(true); });
-$('#poles-revert-all').onclick = () => {
-  const open = pole.kept.map((index, position) => position).filter(position => !pole.off.has(position));
-  const all = open.length > 0 && open.every(position => pole.asDrawn.has(position));
-  pole.asDrawn = all ? new Set() : new Set(open);
-  pole.anchors.clear(); pole.anchorPending = null;
-  poleRefresh(false);
-};
-$('#poles-s3-back').onclick = () => poleGo(2);
-$('#poles-ok').onclick = () => poleGo(4);
-// Stage 4: link the poles
-$('#poles-s4-back').onclick = () => poleGo(pole.aligned ? 3 : 2);
-$('#poles-anchor').onclick = () => {
-  pole.anchorMode = !pole.anchorMode; pole.anchorPending = null;
-  poleRefresh(false);
-};
-$('#poles-link').onclick = click => busy(click.currentTarget, async () => {
-  const anchors = [...pole.anchors].map(([cable, id]) => ({cable, pole: id}));
-  const j = await api('poles/link', {lines: poleFinalLines(), poles: pole.poles, anchors,
-    reach_m: Number($('#poles-tol').value) || 30});
-  Object.assign(pole, {verdicts: j.verdicts, bare: j.bare_m, overrides: new Map()});
-  poleRefresh(true);
-});
-$('#poles-confirm').onclick = () => {
-  if (!pole.verdicts.length) return toast(t('poles.need_link'), true);
-  poleGo(5);
-};
-// Stage 5: verify and export
-$('#poles-s5-back').onclick = () => poleGo(4);
-$('#poles-export').onclick = click => busy(click.currentTarget, async () => {
-  const usedMap = poleUsedMap();
-  const verdicts = pole.verdicts.map(verdict => ({id: verdict.id, used: usedMap.get(verdict.id) ?? false, cable_distance_m: verdict.cable_distance_m}));
-  const j = await api('poles/export', {poles: pole.poles, verdicts});
-  offerDownload('#poles-res', j.file);
-});
-
 // ================================================================== Presentations
 let placeholders = [], columns = [];
 function checkPlaceholders() {
@@ -1879,17 +1548,25 @@ function paintSettings() {
   const saved = store.get('recent', []).length, opened = store.get('files', []).length;
   $('#set-saved-n').textContent = t('set.saved_n', {n: saved}) + (opened ? ' · ' + t('set.files_n', {n: opened}) : '');
   $('#set-clear').disabled = !saved && !opened;
+  // The last Poles project is kept in the cache folder, not in the browser.
+  api('poles/last').then(({project}) => {
+    if (!project) return;
+    $('#set-saved-n').textContent += ' · ' + t('set.poles_n');
+    $('#set-clear').disabled = false;
+  }).catch(() => {});
 }
 $$('#settings select').forEach(el => el.onchange = () => setSetting(el.id.slice(4), el.value));
 $$('#settings .switch input').forEach(el => el.onchange = () => setSetting(el.id.slice(4), el.checked));
 $$('#settings .seg button').forEach(b => { b.setAttribute('role', 'radio'); b.onclick = () => setSetting(b.parentElement.id.slice(4), b.dataset.v); });
-$('#set-clear').onclick = () => {
+$('#set-clear').onclick = async () => {
+  await poleForget();
   ['recent', 'files'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
   $$('.drop').forEach(d => d._recent && d._recent());
   paintSettings(); toast(t('set.cleared'));
 };
-$('#set-reset').onclick = () => {
+$('#set-reset').onclick = async () => {
   if (!confirm(t('set.reset_confirm'))) return;
+  await poleForget();
   ['settings', 'recent', 'files', 'layers_collapsed'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
   location.reload();
 };
@@ -1915,7 +1592,7 @@ $$('.panel-toggle').forEach(b => b.onclick = () => {
 
 // ------------------------------------------------------------------ keyboard
 const OPENS = {cad: 'cad-drop', edit: 'edit-drop', map: 'map-drop', poles: 'poles-cables', ppt: 'ppt-template'};
-const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go'};
+const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go', poles: '#poles-save'};
 $$('[data-open]').forEach(b => b.onclick = () => document.getElementById(b.dataset.open).click());
 document.addEventListener('keydown', e => {
   if (settingsOpen() || e.altKey) return;
@@ -1926,6 +1603,7 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey) {
     if (key === 'o' && OPENS[screen]) run = () => document.getElementById(OPENS[screen]).click();
     else if (key === 's') run = () => {
+      if (screen === 'poles' && !pole.solved) return;
       if (screen !== 'cad') return SAVES[screen] && $(SAVES[screen]).click();
       if (cad.adjusting) $('#adj-apply').click(); else if (cad.res) save(cad.res.file);
     };
@@ -1943,7 +1621,3 @@ document.addEventListener('keydown', e => {
   if (run) { e.preventDefault(); if (!e.repeat || key === 'z') run(); }
 });
 
-applyDrawingDefaults();
-paintIcons();
-applyI18n();
-paintVersion();

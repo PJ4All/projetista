@@ -15,8 +15,8 @@ use std::collections::HashMap;
 /// Default greatest distance from a cable to its poles, in metres.
 pub const REACH_M: f64 = 30.0;
 
-/// The longest span, in metres, that costs nothing.
-const SPAN_M: f64 = 45.0;
+/// Default longest span, in metres, that costs nothing.
+pub const SPAN_M: f64 = 45.0;
 /// The longest stretch, in metres, from an end of the cable to its first pole that costs nothing.
 const END_M: f64 = 25.0;
 /// Spans and ends longer than this, in metres, are reported as cable without poles.
@@ -54,6 +54,36 @@ pub struct Pole {
     pub lat: f64,
     /// IBGE code of its municipality, from the BDGD; 0 when not known.
     pub municipality: u32,
+    /// True when the BDGD says it is outside the towns.
+    pub rural: bool,
+}
+
+/// How poles are chosen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Options {
+    /// Greatest distance from a cable to its poles, in metres.
+    pub reach_m: f64,
+    /// The longest span wanted, in metres.
+    pub span_m: f64,
+    /// How much cables prefer the poles other cables already use: 1 is normal, 0 does not care.
+    pub share: f64,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            reach_m: REACH_M,
+            span_m: SPAN_M,
+            share: 1.0,
+        }
+    }
+}
+
+impl Options {
+    /// Spans and ends longer than this, in metres, are cable without poles.
+    pub fn bare_m(&self) -> f64 {
+        self.span_m.max(BARE_M)
+    }
 }
 
 /// Result for one pole: `used` is true when a cable hangs from it.
@@ -79,6 +109,8 @@ pub struct Link {
     pub verdicts: Vec<Verdict>,
     /// Metres of cable in stretches without poles.
     pub bare_m: f64,
+    /// For each cable, the poles it hangs from in order: the pole, and metres along the cable.
+    pub chains: Vec<Vec<(usize, f64)>>,
 }
 
 /// A pole beside a cable: its place along it, and its signed distance from it (left is positive).
@@ -91,16 +123,17 @@ struct Place {
 
 /// Finds the poles each cable hangs from. `cables` are lines in degrees (`lon`, `lat`), projected
 /// to UTM `zone` (`south` for the southern hemisphere) to measure in metres. Only poles within
-/// `reach_m` of a cable are considered. A cable with an anchor passes by the anchor's pole and
+/// `options.reach_m` of a cable are considered. A cable with an anchor passes by the anchor's pole and
 /// keeps to its side of the street.
 pub fn link(
     poles: &[Pole],
     cables: &[Vec<(f64, f64)>],
     zone: u8,
     south: bool,
-    reach_m: f64,
+    options: Options,
     anchors: &[Anchor],
 ) -> Link {
+    let reach_m = options.reach_m;
     let project = |lon: f64, lat: f64| -> Point {
         let (east, north) = geo::geo_to_utm_el(lat, lon, zone, south, GRS80);
         [east, north]
@@ -184,6 +217,7 @@ pub fn link(
 
     let mut users = vec![0u32; poles.len()]; // how many cables use each pole
     let mut held: Vec<Vec<usize>> = vec![Vec::new(); lines.len()]; // the poles of each cable
+    let mut chains: Vec<Vec<(usize, f64)>> = vec![Vec::new(); lines.len()];
     let mut bare = lengths.clone();
     let mut by_anchor = vec![false; poles.len()];
     for pass in 0..PASSES {
@@ -198,10 +232,17 @@ pub fn link(
             let pole_cost = |pole: usize| match (users[pole] > 0 || anchored, by_anchor[pole]) {
                 (true, _) => 0.0,
                 (false, true) => COST_NEW_BY_ANCHOR,
-                (false, false) => COST_NEW,
+                (false, false) => COST_NEW * options.share,
             };
             let places = &beside[cable];
-            let chain = route(places, &fixed[cable], &points, lengths[cable], pole_cost);
+            let chain = route(
+                places,
+                &fixed[cable],
+                &points,
+                lengths[cable],
+                options.span_m,
+                pole_cost,
+            );
             let (Some(&first), Some(&last)) = (chain.first(), chain.last()) else {
                 continue;
             };
@@ -210,7 +251,10 @@ pub fn link(
                 .windows(2)
                 .map(|pair| distance(points[places[pair[0]].pole], points[places[pair[1]].pole]));
             let ends = [places[first].along, lengths[cable] - places[last].along];
-            bare[cable] = spans.chain(ends).filter(|length| *length > BARE_M).sum();
+            bare[cable] = spans
+                .chain(ends)
+                .filter(|length| *length > options.bare_m())
+                .sum();
 
             let mut poles_held: Vec<usize> = chain.iter().map(|&at| places[at].pole).collect();
             for pair in chain.windows(2) {
@@ -225,6 +269,18 @@ pub fn link(
             }
             poles_held.sort_unstable();
             poles_held.dedup();
+            // Along the cable, with the poles its spans pass over.
+            chains[cable] = places[first_at(&chain)..=last_at(&chain)]
+                .iter()
+                .enumerate()
+                .filter(|(at, place)| {
+                    let at = at + first_at(&chain);
+                    chain.contains(&at)
+                        || chain.iter().all(|&other| places[other].pole != place.pole)
+                            && poles_held.binary_search(&place.pole).is_ok()
+                })
+                .map(|(_, place)| (place.pole, place.along))
+                .collect();
             for &pole in &poles_held {
                 users[pole] += 1;
                 if anchored {
@@ -248,8 +304,66 @@ pub fn link(
         .collect();
     Link {
         verdicts,
-        bare_m: bare.iter().filter(|length| **length > BARE_M).sum(),
+        bare_m: bare
+            .iter()
+            .filter(|length| **length > options.bare_m())
+            .sum(),
+        chains,
     }
+}
+
+/// A cable drawn from pole to pole: its start, the poles it hangs from, its end. Where the poles
+/// are too far apart to be one span, it follows the cable between them.
+pub fn strung(
+    cable: &[(f64, f64)],
+    chain: &[(usize, f64)],
+    poles: &[Pole],
+    zone: u8,
+    south: bool,
+    options: Options,
+) -> Vec<(f64, f64)> {
+    if chain.is_empty() || cable.len() < 2 {
+        return cable.to_vec();
+    }
+    let project = |&(lon, lat): &(f64, f64)| -> Point {
+        let (east, north) = geo::geo_to_utm_el(lat, lon, zone, south, GRS80);
+        [east, north]
+    };
+    let mut vertices = vec![(0.0, cable[0])];
+    for pair in cable.windows(2) {
+        let along = vertices[vertices.len() - 1].0 + distance(project(&pair[0]), project(&pair[1]));
+        vertices.push((along, pair[1]));
+    }
+    let length = vertices[vertices.len() - 1].0;
+    let mut stops: Vec<(f64, (f64, f64))> = vec![(0.0, cable[0])];
+    stops.extend(
+        chain
+            .iter()
+            .map(|&(pole, along)| (along, (poles[pole].lon, poles[pole].lat))),
+    );
+    stops.push((length, cable[cable.len() - 1]));
+    let mut line = vec![stops[0].1];
+    for pair in stops.windows(2) {
+        if distance(project(&pair[0].1), project(&pair[1].1)) > options.bare_m() {
+            line.extend(
+                vertices
+                    .iter()
+                    .filter(|vertex| vertex.0 > pair[0].0 + 1.0 && vertex.0 < pair[1].0 - 1.0)
+                    .map(|vertex| vertex.1),
+            );
+        }
+        if line.last() != Some(&pair[1].1) {
+            line.push(pair[1].1);
+        }
+    }
+    line
+}
+
+fn first_at(chain: &[usize]) -> usize {
+    chain.first().copied().unwrap_or(0)
+}
+fn last_at(chain: &[usize]) -> usize {
+    chain.last().copied().unwrap_or(0)
 }
 
 /// The cheapest chain of poles along a cable, as indexes of `places` (sorted along the cable). It
@@ -259,6 +373,7 @@ fn route(
     fixed: &[usize],
     points: &[Point],
     length: f64,
+    span_m: f64,
     pole_cost: impl Fn(usize) -> f64,
 ) -> Vec<usize> {
     // An anchored cable was drawn away from its poles by the offset of its closest anchor.
@@ -274,7 +389,7 @@ fn route(
     let new: Vec<f64> = places.iter().map(|place| pole_cost(place.pole)).collect();
     let end_cost = |gap: f64, at: usize| {
         COST_LONG * (gap - END_M).max(0.0)
-            + (COST_AWAY * away[at] + new[at]) * (gap.min(SPAN_M) + 15.0)
+            + (COST_AWAY * away[at] + new[at]) * (gap.min(span_m) + 15.0)
     };
 
     // For each place, the cost of the best chain that ends there, and the place before it.
@@ -297,7 +412,7 @@ fn route(
             }
             let span = distance(points[place.pole], points[previous.pole]);
             let cost = best[before].0
-                + COST_LONG * (span - SPAN_M).max(0.0)
+                + COST_LONG * (span - span_m).max(0.0)
                 + (span - along).max(0.0)
                 + COST_CROSS * (place.offset - previous.offset).abs()
                 + (COST_AWAY * (away[at] + away[before]) + new[at] + new[before]) / 2.0 * along;
@@ -415,6 +530,7 @@ mod tests {
                     lon,
                     lat,
                     municipality: 0,
+                    rural: false,
                 }
             })
             .collect()
@@ -429,7 +545,7 @@ mod tests {
     }
 
     fn run(poles: &[Pole], cables: &[Vec<(f64, f64)>], anchors: &[Anchor]) -> Link {
-        link(poles, cables, ZONE, true, REACH_M, anchors)
+        link(poles, cables, ZONE, true, Options::default(), anchors)
     }
 
     #[test]
@@ -520,6 +636,7 @@ mod tests {
                 lon,
                 lat,
                 municipality: 0,
+                rural: false,
             });
         }
         let link = run(&poles, &[vec![at(0.0, 0.0), at(180.0, 0.0)]], &[]);
