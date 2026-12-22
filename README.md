@@ -25,8 +25,8 @@ Projetista works out where the drawing belongs on its own, and asks you only whe
 | **CAD → KMZ** | DWG/DXF to KMZ. Layers become folders. Blocks, attributes, texts, lengths and areas become fields. **Automatic georeferencing** (below). Preview on a map, then **move, rotate, scale or match points** before you download. |
 | **KMZ Editor & Viewer** | Open any KMZ/KML. Recolour, rename, hide folders, change icons and line widths, pick the label field and **add a legend image**. You can also **simplify geometry** and trim coordinate precision, or drop fields to shrink the file. Changes preview live on the map. |
 | **Rules Mapper** | Sort and colour KMZ items into folders with conditions such as *layer = POLES and STATE in (bad, critical)*. You can match on fields, folder, name or table. |
-| **Poles** | Open the cables KMZ and everything is worked out at once: the poles come from the distributor's BDGD (ANEEL), the cables go to the centre of the streets they follow, and each one is hung on its poles. Then **pull a cable through a pole** (click or drag) and it goes round by the streets and on to its end. Move, add, name or rule out poles; keep cables as drawn; keep only some cities; see long spans and stretches without poles. Undo and redo everything, save the project, and export the cables and poles to KMZ, or the poles to a table. |
-| **Project** | Open the cables KMZ and get **three more projects for the same cables, each by different streets**: the shortest, the one with the most poles already in place, and one that stays away from the original (a second way, for redundancy). They are compared by cable length, poles and stretches without poles. Give the price of the cable and it also looks for **the cheapest way**, with pole rent, fittings and new poles in the sum. Export one, export all in one KMZ, or go on with one in *Poles*. |
+| **Poles** | Open the cables KMZ and everything is worked out at once: the poles come from the distributor's BDGD (ANEEL), the cables go to the centre of the streets they follow, and each one is hung on its poles. Then **pull a cable through a pole** (click or drag) and it goes round by the streets and on to its end. Move, add, name or rule out poles; keep cables as drawn; keep only some cities; see long spans and stretches without poles. Undo and redo everything, see what it costs as you change it, save the project, and export the cables and poles to KMZ, or the poles to a table. |
+| **Project** | Open the cables KMZ and get **three more projects for the same cables, each by different streets**: the shortest, the one with the most poles already in place, and one that stays away from the original (a second way, for redundancy). They are compared by cable length, poles and stretches without poles. It also looks for **the cheapest way**, adding up cable with its slack, splice boxes, fusions, fittings, new poles and pole rent, from reference prices you can change, and writes the **budget to Excel**. Save it and continue later. Export one, export all in one KMZ, or go on with one in *Poles*. |
 | **Presentations** | Put `{{placeholders}}` in a PowerPoint template and fill it from CSV/JSON. You get one file per row, or one file with a repeated slide. |
 | **Tools** | Coordinate converter (SIRGAS 2000 ⇄ SAD69 ⇄ Córrego Alegre, lat/lon ⇄ UTM, EPSG codes), address → coordinates, quantity takeoff (length per layer, areas, block counts → Excel CSV), and points spreadsheet → KMZ. |
 
@@ -240,6 +240,9 @@ src/
   kml.rs       colours and KMZ packing
   mapper.rs    rules engine
   pptx.rs      PowerPoint templating
+  pole_project.rs, route_project.rs, streets/   poles, streets and alternative routes
+  route_cost.rs  cost of a project: cable, boxes, fusions, poles and rent
+  xlsx.rs      Excel workbooks
   ops.rs       shared operations (CAD → KML, takeoff, points, coordinates)
 tests/e2e/     browser test of the interface (Playwright)
 ```

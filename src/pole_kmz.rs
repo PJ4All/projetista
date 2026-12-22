@@ -43,6 +43,18 @@ pub struct OutPole {
     pub registered: Option<(f64, f64)>,
 }
 
+/// Any other place that goes in the file, such as a splice box or a new pole.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct OutPoint {
+    pub name: String,
+    pub at: (f64, f64),
+    pub folder: String,
+    /// As in `#facc15`.
+    pub color: String,
+    pub fields: Vec<(String, String)>,
+}
+
 impl OutPole {
     fn label(&self) -> &str {
         if self.name.is_empty() {
@@ -61,8 +73,15 @@ fn pick(pt: bool, portuguese: &str, english: &str) -> String {
     if pt { portuguese } else { english }.to_string()
 }
 
-/// Folders: cables, used poles, unused poles and the cables as drawn; empty ones are left out.
-pub fn document(title: &str, cables: &[OutCable], poles: &[OutPole], pt: bool) -> Doc {
+/// Folders: cables, used poles, the other points, unused poles and the cables as drawn; empty ones
+/// are left out.
+pub fn document(
+    title: &str,
+    cables: &[OutCable],
+    poles: &[OutPole],
+    points: &[OutPoint],
+    pt: bool,
+) -> Doc {
     let say = |portuguese: &str, english: &str| pick(pt, portuguese, english);
     let (lines, used, unused, drawn) = (
         say("Cabos", "Cables"),
@@ -148,6 +167,22 @@ pub fn document(title: &str, cables: &[OutCable], poles: &[OutPole], pt: bool) -
             });
         }
     }
+    for point in points {
+        doc.placemarks.push(Placemark {
+            name: point.name.clone(),
+            description: String::new(),
+            group: point.folder.clone(),
+            fields: point.fields.iter().cloned().collect(),
+            style: Style {
+                icon_color: Some(crate::kml::to_kml_color(&point.color)),
+                icon_href: Some(ICONS[1].1.to_string()),
+                icon_scale: Some(0.9),
+                label_scale: Some(0.7),
+                ..Default::default()
+            },
+            geom: Geom::Point(point.at),
+        });
+    }
     for cable in cables {
         if let Some(coords) = &cable.drawn {
             doc.placemarks
@@ -160,7 +195,13 @@ pub fn document(title: &str, cables: &[OutCable], poles: &[OutPole], pt: bool) -
             folders.push(folder);
         }
     }
-    folders.extend([lines, used, unused, drawn]);
+    folders.extend([lines, used]);
+    for point in points {
+        if !folders.contains(&point.folder) {
+            folders.push(point.folder.clone());
+        }
+    }
+    folders.extend([unused, drawn]);
     doc.groups = folders
         .into_iter()
         .filter(|group| doc.placemarks.iter().any(|pm| pm.group == *group))
@@ -172,9 +213,10 @@ pub fn kmz(
     title: &str,
     cables: &[OutCable],
     poles: &[OutPole],
+    points: &[OutPoint],
     pt: bool,
 ) -> anyhow::Result<Vec<u8>> {
-    kmz::to_kmz(&document(title, cables, poles, pt), 7, None)
+    kmz::to_kmz(&document(title, cables, poles, points, pt), 7, None)
 }
 
 /// The poles as a table that opens in Excel: `;` between cells, and commas in Portuguese numbers.
@@ -263,7 +305,7 @@ mod tests {
     #[test]
     fn the_kmz_has_the_cables_and_the_poles() {
         let (cables, poles) = fixture();
-        let bytes = kmz("Projeto", &cables, &poles, true).unwrap();
+        let bytes = kmz("Projeto", &cables, &poles, &[], true).unwrap();
         let doc = kmz::parse(&crate::kml::read_bytes(&bytes).unwrap(), "x").unwrap();
         assert_eq!(
             doc.groups,
@@ -287,9 +329,33 @@ mod tests {
     fn empty_folders_are_left_out() {
         let (_, poles) = fixture();
         assert_eq!(
-            document("x", &[], &poles[..1], false).groups,
+            document("x", &[], &poles[..1], &[], false).groups,
             ["Used poles"]
         );
+    }
+
+    #[test]
+    fn boxes_and_new_poles_get_folders_of_their_own() {
+        let (_, poles) = fixture();
+        let point = |name: &str, folder: &str| OutPoint {
+            name: name.into(),
+            at: (-44.97, -19.87),
+            folder: folder.into(),
+            color: "#38bdf8".into(),
+            fields: vec![("Fusões".into(), "12".into())],
+        };
+        let points = [
+            point("CX-01", "Caixas"),
+            point("PN-01", "Postes novos"),
+            point("CX-02", "Caixas"),
+        ];
+        let doc = document("x", &[], &poles, &points, true);
+        assert_eq!(
+            doc.groups,
+            ["Postes usados", "Caixas", "Postes novos", "Postes sem fio"]
+        );
+        let first = doc.placemarks.iter().find(|p| p.name == "CX-01").unwrap();
+        assert_eq!(first.fields["Fusões"], "12");
     }
 
     #[test]

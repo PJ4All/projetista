@@ -162,7 +162,7 @@ function dropzone(id, onLoad) {
     });
   };
   el._recent();
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = accept; inp.hidden = true; document.body.appendChild(inp);
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = accept; inp.hidden = true; inp.dataset.for = id; document.body.appendChild(inp);
   // `f` is a browser File, or {name, path, size} from the desktop app (read by Rust).
   const use = async f => {
     if (!f) return;
@@ -219,7 +219,7 @@ function routeFile(f) {
   const ext = f.name.split('.').pop().toLowerCase();
   const kmz = current() === 'map' ? ['map', 'map-drop'] : current() === 'poles' ? ['poles', 'poles-cables'] : current() === 'project' ? ['project', 'project-drop'] : ['edit', 'edit-drop'];
   const table = current() === 'ppt' ? ['ppt', 'ppt-data'] : ['tools', 'pt-drop'];
-  const r = {dwg: ['cad', 'cad-drop'], dxf: ['cad', 'cad-drop'], kmz, kml: kmz, pptx: ['ppt', 'ppt-template'], projetista: ['poles', 'poles-cables'], csv: table, json: table, txt: table}[ext];
+  const r = {dwg: ['cad', 'cad-drop'], dxf: ['cad', 'cad-drop'], kmz, kml: kmz, pptx: ['ppt', 'ppt-template'], projetista: current() === 'project' ? ['project', 'project-drop'] : ['poles', 'poles-cables'], csv: table, json: table, txt: table}[ext];
   if (!r) return toast(t('drop.unknown', {ext}), true);
   show(r[0]); zones[r[1]].use(f);
 }
@@ -1561,25 +1561,25 @@ function paintSettings() {
   const saved = store.get('recent', []).length, opened = store.get('files', []).length;
   $('#set-saved-n').textContent = t('set.saved_n', {n: saved}) + (opened ? ' · ' + t('set.files_n', {n: opened}) : '');
   $('#set-clear').disabled = !saved && !opened;
-  // The last Poles project is kept in the cache folder, not in the browser.
-  api('poles/last').then(({project}) => {
+  // The last projects are kept in the cache folder, not in the browser.
+  ['poles', 'project'].forEach(screen => api('poles/last', {screen}).then(({project}) => {
     if (!project) return;
-    $('#set-saved-n').textContent += ' · ' + t('set.poles_n');
+    $('#set-saved-n').textContent += ' · ' + t(`set.${screen}_n`);
     $('#set-clear').disabled = false;
-  }).catch(() => {});
+  }).catch(() => {}));
 }
 $$('#settings select').forEach(el => el.onchange = () => setSetting(el.id.slice(4), el.value));
 $$('#settings .switch input').forEach(el => el.onchange = () => setSetting(el.id.slice(4), el.checked));
 $$('#settings .seg button').forEach(b => { b.setAttribute('role', 'radio'); b.onclick = () => setSetting(b.parentElement.id.slice(4), b.dataset.v); });
 $('#set-clear').onclick = async () => {
-  await poleForget();
+  await poleForget(); await routeForget();
   ['recent', 'files', 'prices'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
   $$('.drop').forEach(d => d._recent && d._recent());
   paintSettings(); toast(t('set.cleared'));
 };
 $('#set-reset').onclick = async () => {
   if (!confirm(t('set.reset_confirm'))) return;
-  await poleForget();
+  await poleForget(); await routeForget();
   ['settings', 'recent', 'files', 'prices', 'layers_collapsed'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
   location.reload();
 };
@@ -1605,7 +1605,7 @@ $$('.panel-toggle').forEach(b => b.onclick = () => {
 
 // ------------------------------------------------------------------ keyboard
 const OPENS = {cad: 'cad-drop', edit: 'edit-drop', map: 'map-drop', poles: 'poles-cables', project: 'project-drop', ppt: 'ppt-template'};
-const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go', poles: '#poles-save', project: '#project-list .route.open [data-do=export]'};
+const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go', poles: '#poles-save', project: '#project-save'};
 $$('[data-open]').forEach(b => b.onclick = () => document.getElementById(b.dataset.open).click());
 document.addEventListener('keydown', e => {
   if (settingsOpen() || e.altKey) return;

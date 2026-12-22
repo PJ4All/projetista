@@ -5,7 +5,7 @@
 use crate::geo;
 use crate::pole_project::{self, Cable, InPole, Issue, Moved, Request, Solved};
 use crate::poles::SPAN_M;
-use crate::route_cost::{Cost, Price};
+use crate::route_cost::{Cost, Price, Site};
 use crate::streets::{Aim, Streets, Worth};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -150,8 +150,24 @@ pub fn solve(wish: &Wish, streets: &Streets, zone: u8, south: bool) -> Answer {
     let moved = first.moved.clone();
     let mut projects = vec![project("original", first)];
     projects.extend(others);
-    if let Some(price) = wish.price.map(Price::sound) {
-        let known: HashMap<&str, &InPole> = wish.poles.iter().map(|p| (p.id.as_str(), p)).collect();
+    if let Some(price) = wish.price.clone() {
+        let price = Price {
+            names: names.clone(),
+            ..price
+        }
+        .sound();
+        let known: HashMap<&str, Site> = wish
+            .poles
+            .iter()
+            .zip(&places)
+            .map(|(pole, &at)| {
+                let site = Site {
+                    at,
+                    rural: pole.rural,
+                };
+                (pole.id.as_str(), site)
+            })
+            .collect();
         for project in &mut projects {
             project.cost = Some(price.of(&project.cables, &project.issues, &known));
         }
@@ -215,7 +231,9 @@ fn worth(price: &Price, original: &Project) -> Worth {
         30.0
     };
     Worth {
-        cable: price.cable + price.launch,
+        cables: (0..original.cables.len())
+            .map(|at| price.way_of(at))
+            .collect(),
         served: (price.fittings + price.rent * price.months) / apart,
         bare: (price.fittings + price.new_pole) / SPAN_M,
     }

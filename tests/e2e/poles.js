@@ -63,7 +63,7 @@ function kml(b64) {
   const look = ([x, y], zoom = 18) => page.evaluate(([lon, lat, zoom]) => { polView.map.setView([lat, lon], zoom, {animate: false}); }, [...at(x, y), zoom]);
 
   // Choosing the file is all there is to do. The streets are down at first.
-  await page.setInputFiles('input[accept=".kmz,.kml,.projetista"]', {name: 'Projeto Centro.kmz', mimeType: 'application/zip', buffer: Buffer.from('x')});
+  await page.setInputFiles('input[data-for=poles-cables]', {name: 'Projeto Centro.kmz', mimeType: 'application/zip', buffer: Buffer.from('x')});
   await idle();
   check(await page.isVisible('#poles-trouble') && /buscar as ruas/.test(await page.textContent('#poles-trouble')), 'without streets it says so, and still hangs the cables');
   streetsUp = true;
@@ -196,10 +196,10 @@ function kml(b64) {
   await page.click('#poles-continue'); await idle();
   check(await page.evaluate(() => whole()) === before, 'and continues as it was');
   await page.click('#poles-new');
-  await page.setInputFiles('input[accept=".kmz,.kml,.projetista"]', {name: 'x.projetista', mimeType: 'application/json', buffer: file}); await idle();
+  await page.setInputFiles('input[data-for=poles-cables]', {name: 'x.projetista', mimeType: 'application/json', buffer: file}); await idle();
   check(await page.evaluate(() => whole()) === before, 'a saved project opens the same');
   await page.click('#poles-new');
-  await page.setInputFiles('input[accept=".kmz,.kml,.projetista"]', {name: 'y.projetista', mimeType: 'application/json', buffer: Buffer.from('{}')});
+  await page.setInputFiles('input[data-for=poles-cables]', {name: 'y.projetista', mimeType: 'application/json', buffer: Buffer.from('{}')});
   await page.waitForSelector('#poles-status .warn');
   check(/não é um projeto/.test(await page.textContent('#poles-status')), 'another file is refused in plain words');
 

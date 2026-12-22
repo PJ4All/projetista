@@ -26,3 +26,4 @@ pub mod route_project;
 pub mod span;
 pub mod streets;
 pub mod ui;
+pub mod xlsx;

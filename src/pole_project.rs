@@ -5,6 +5,7 @@
 
 use crate::geo;
 use crate::poles::{self, Anchor, Options, Pole};
+use crate::route_cost::{Cost, Price, Site};
 use crate::streets::Streets;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -51,6 +52,8 @@ pub struct Request {
     pub reach_m: f64,
     pub span_m: f64,
     pub share: f64,
+    /// With prices, the project gets its cost.
+    pub price: Option<Price>,
 }
 
 impl Default for Request {
@@ -63,6 +66,7 @@ impl Default for Request {
             reach_m: options.reach_m,
             span_m: options.span_m,
             share: options.share,
+            price: None,
         }
     }
 }
@@ -104,6 +108,7 @@ pub struct Answer {
     pub moved: Vec<Moved>,
     pub issues: Vec<Issue>,
     pub bare_m: f64,
+    pub cost: Option<Cost>,
 }
 
 pub fn solve(request: &Request, streets: &Streets, zone: u8, south: bool) -> Answer {
@@ -234,6 +239,19 @@ pub fn solve(request: &Request, streets: &Streets, zone: u8, south: bool) -> Ans
     answer
         .issues
         .sort_by(|a, b| a.kind.cmp(b.kind).then(b.metres.total_cmp(&a.metres)));
+    if let Some(price) = request.price.clone() {
+        let sites: HashMap<&str, Site> = standing
+            .iter()
+            .map(|pole| {
+                let site = Site {
+                    at: (pole.lon, pole.lat),
+                    rural: pole.rural,
+                };
+                (pole.id.as_str(), site)
+            })
+            .collect();
+        answer.cost = Some(price.sound().of(&answer.cables, &answer.issues, &sites));
+    }
     answer
 }
 

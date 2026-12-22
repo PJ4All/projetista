@@ -11,9 +11,10 @@ use super::*;
 use std::collections::HashSet;
 
 /// What a metre costs, in money.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Worth {
-    pub cable: f64,
+    /// Each cable by itself.
+    pub cables: Vec<f64>,
     /// Held by poles that are there.
     pub served: f64,
     /// Held by poles that have to be put up.
@@ -112,7 +113,7 @@ impl Field<'_> {
     }
 
     /// What a cable costs, when the poles along `others` are already paid for.
-    fn cost(&self, line: &[Point], others: &Others) -> f64 {
+    fn cost(&self, cable: f64, line: &[Point], others: &Others) -> f64 {
         let length = span(line);
         let places = sampled(line, STEP_M);
         if places.is_empty() {
@@ -123,18 +124,18 @@ impl Field<'_> {
             .filter(|(point, _)| !others.near(*point))
             .map(|(point, _)| self.hold(*point))
             .sum();
-        length * (self.worth.cable + holds / places.len() as f64)
+        length * (cable + holds / places.len() as f64)
     }
 
-    fn prices(&self, others: &Others) -> Vec<f64> {
+    fn prices(&self, cable: f64, others: &Others) -> Vec<f64> {
         self.held
             .iter()
             .zip(&others.edges)
             .map(|(&held, &used)| {
                 if used > 0 && held.is_finite() {
-                    self.worth.cable
+                    cable
                 } else {
-                    self.worth.cable + held
+                    cable + held
                 }
             })
             .collect()
@@ -232,7 +233,8 @@ impl Streets {
                 if let Some(course) = courses[at].take() {
                     others.take(&course);
                 }
-                let prices = field.prices(&others);
+                let cable = field.worth.cables.get(at).copied().unwrap_or(0.0);
+                let prices = field.prices(cable, &others);
                 let (mut points, tee) = (through[at].clone(), tee_of.get(&at));
                 let mut way: Vec<Point> = Vec::new();
                 let mut old = lines[at].clone();
@@ -261,7 +263,9 @@ impl Streets {
                 }
                 let way = tidy(way);
                 if way.len() > 1
-                    && (!holds || field.cost(&way, &others) < field.cost(&old, &others) - 0.01)
+                    && (!holds
+                        || field.cost(cable, &way, &others)
+                            < field.cost(cable, &old, &others) - 0.01)
                 {
                     old = way;
                     changed = true;
@@ -356,11 +360,13 @@ mod tests {
     use super::super::ways::tests::{area, at, town, xy};
     use super::*;
 
-    const WORTH: Worth = Worth {
-        cable: 5.0,
-        served: 15.0,
-        bare: 45.0,
-    };
+    fn worth() -> Worth {
+        Worth {
+            cables: vec![5.0],
+            served: 15.0,
+            bare: 45.0,
+        }
+    }
     fn metres(line: &Line) -> Vec<Point> {
         line.iter().map(|&p| xy(p)).collect()
     }
@@ -377,13 +383,13 @@ mod tests {
             poles.push(at(4.0, f64::from(k) * 30.0));
             poles.push(at(296.0, f64::from(k) * 30.0));
         }
-        let found = town().thrifty(std::slice::from_ref(&cable), &poles, &[], area(), WORTH);
+        let found = town().thrifty(std::slice::from_ref(&cable), &poles, &[], area(), worth());
         let line = &found.last().expect("a way")[0];
         assert!(on(line, [150.0, 100.0]), "{line:?}");
         // When the poles cost nothing to put up, the straight one is the cheapest.
         let level = Worth {
             bare: 15.0,
-            ..WORTH
+            ..worth()
         };
         let found = town().thrifty(std::slice::from_ref(&cable), &poles, &[], area(), level);
         assert!(found.iter().all(|lines| on(&lines[0], [150.0, 0.0])));
@@ -405,7 +411,7 @@ mod tests {
             })
             .collect();
         let worth = Worth {
-            cable: 2.0,
+            cables: vec![2.0, 2.0],
             served: 40.0,
             bare: 60.0,
         };

@@ -24,6 +24,7 @@ use std::time::Duration;
 
 const PAGE: &str = include_str!("ui/index.html");
 const APP_JS: &str = include_str!("ui/app.js");
+const BUDGET_JS: &str = include_str!("ui/budget.js");
 const ROUTES_JS: &str = include_str!("ui/routes.js");
 const POLES_JS: &str = include_str!("ui/poles.js");
 const I18N_JS: &str = include_str!("ui/i18n.js");
@@ -138,6 +139,7 @@ pub fn asset(path: &str) -> Option<(&'static [u8], &'static str)> {
     Some(match path {
         "/" | "/index.html" => (PAGE.as_bytes(), "text/html; charset=utf-8"),
         "/app.js" => (APP_JS.as_bytes(), js),
+        "/budget.js" => (BUDGET_JS.as_bytes(), js),
         "/routes.js" => (ROUTES_JS.as_bytes(), js),
         "/poles.js" => (POLES_JS.as_bytes(), js),
         "/i18n.js" => (I18N_JS.as_bytes(), js),
@@ -314,6 +316,15 @@ fn hash(s: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut h);
     h.finish()
+}
+
+/// Where the last project of a screen is kept.
+fn last_file(v: &Value) -> PathBuf {
+    let name = match v["screen"].as_str() {
+        Some("project") => "last-project.json",
+        _ => "last-poles.json",
+    };
+    crate::bdgd::cache_dir().join(name)
 }
 
 fn safe_name(n: &str) -> String {
@@ -735,18 +746,30 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
             Ok(serde_json::to_value(answer)?)
         }
         "poles/export" => {
-            use crate::pole_kmz::{OutCable, OutPole};
+            use crate::pole_kmz::{OutCable, OutPoint, OutPole};
             let title = s(&v, "title").unwrap_or_else(|| "Postes".into());
             let pt = v["lang"].as_str() == Some("pt");
             let cables: Vec<OutCable> =
                 serde_json::from_value(v["cables"].clone()).unwrap_or_default();
             let poles: Vec<OutPole> =
                 serde_json::from_value(v["poles"].clone()).unwrap_or_default();
+            let points: Vec<OutPoint> =
+                serde_json::from_value(v["points"].clone()).unwrap_or_default();
             let (ending, bytes) = match v["format"].as_str() {
                 Some("csv") => ("csv", crate::pole_kmz::table(&poles, pt)),
-                _ => ("kmz", crate::pole_kmz::kmz(&title, &cables, &poles, pt)?),
+                _ => (
+                    "kmz",
+                    crate::pole_kmz::kmz(&title, &cables, &poles, &points, pt)?,
+                ),
             };
             Ok(json!({"file": download(&format!("{}.{ending}", safe_name(&title)), &bytes)}))
+        }
+        "sheet/xlsx" => {
+            let sheets: Vec<crate::xlsx::Sheet> =
+                serde_json::from_value(v["sheets"].clone()).context("the table is not valid")?;
+            let title = s(&v, "title").unwrap_or_else(|| "Projetista".into());
+            let bytes = crate::xlsx::workbook(&sheets)?;
+            Ok(json!({"file": download(&format!("{}.xlsx", safe_name(&title)), &bytes)}))
         }
         // The project is the page's own: it is only kept and handed back.
         "poles/open" => {
@@ -754,13 +777,13 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
                 .context("BAD_PROJECT: this is not a Projetista project")?;
             let project: Value = serde_json::from_str(&text)
                 .context("BAD_PROJECT: this is not a Projetista project")?;
-            if project["projetista"] != "poles" {
+            if !matches!(project["projetista"].as_str(), Some("poles" | "project")) {
                 bail!("BAD_PROJECT: this is not a Projetista project");
             }
             Ok(json!({"project": project}))
         }
         "poles/keep" => {
-            let file = crate::bdgd::cache_dir().join("last-poles.json");
+            let file = last_file(&v);
             if v["project"].is_null() {
                 let _ = std::fs::remove_file(file);
             } else {
@@ -772,7 +795,7 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
             Ok(json!({}))
         }
         "poles/last" => {
-            let project = std::fs::read_to_string(crate::bdgd::cache_dir().join("last-poles.json"))
+            let project = std::fs::read_to_string(last_file(&v))
                 .ok()
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
                 .unwrap_or(Value::Null);

@@ -564,21 +564,41 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
 #project-list.working{opacity:.55;transition:opacity .15s .15s}
 .route-price{margin:0 0 10px;border-bottom:1px solid var(--line)}
 .route-price .opt{border-bottom:0}
-#project-price-form{padding:0 0 12px}
+#price-brief{all:unset;box-sizing:border-box;width:100%;display:flex;gap:10px;align-items:baseline;padding:0 0 12px;font-size:12px;color:var(--muted);cursor:pointer}
+#price-brief span{flex:1;font-variant-numeric:tabular-nums}
+#price-brief b{font-weight:600;color:var(--acc-ink)}
+#price-brief:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:4px}
+#project-busy{margin:0 6px}
+.values{padding:0 0 12px}
+.values h3{margin:18px 0 10px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;font-weight:650}
+.values h3:first-child{margin-top:0;border-top:0}
+.values .price-lead{margin:10px 0 6px;font-size:12.5px;color:var(--text-2)}
+.price-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 12px}
+.price-grid label{font-size:11.5px;color:var(--muted)}
+.price-grid span{display:block;margin:0 0 3px}
+.price-grid input{width:100%;height:32px;padding:0 8px;text-align:right;font-variant-numeric:tabular-nums}
+.price-row select{flex:0 0 84px;width:84px;height:32px;font-size:12.5px}
+select.fibres{flex:0 0 auto;width:auto;height:26px;padding:0 22px 0 7px;font-size:11.5px;background-position:calc(100% - 11px) 50%,calc(100% - 6px) 50%}
+.route-more li{display:flex;align-items:center;gap:4px}
+.route-bill .pin,.box-pin{display:inline-block;box-sizing:border-box;width:10px;height:10px;margin-right:7px;background:#38bdf8;border:2px solid #0b0d12;border-radius:2px}
+.route-bill .pin.new{background:#fff;border-color:#f43f5e;border-radius:50%}
+.box-pin{margin-right:0;width:13px;height:13px;border-color:#0b0d12;box-shadow:0 0 0 1.5px #fff}
+#poles-tab-cost .scroll{padding:0 8px 14px;margin:0 -8px}
+#poles-bill{padding-bottom:6px}
+.route-more details .btn.block{margin:8px 0 10px}
+#poles-bill .route-cost{border-top:0;margin-top:0}
 .price-row{display:flex;align-items:center;gap:10px;margin:0 0 6px;font-size:12.5px}
 .price-row label{flex:1;min-width:0;color:var(--text-2)}
-.price-row select{flex:0 0 214px;width:214px;height:32px;font-size:12.5px}
+.price-row select.wide{flex:0 0 214px;width:214px}
 .money{display:flex;align-items:center;gap:6px;flex:0 0 auto}
 .money i{font-style:normal;font-size:12px;color:var(--muted);white-space:nowrap}
 .money i:last-child{width:52px}
 .money input{width:84px;height:32px;text-align:right;font-variant-numeric:tabular-nums}
 .price-from{margin:0 0 8px;font-size:11.5px;line-height:1.45;color:var(--muted)}
 .price-from a{color:var(--text-2)}
-#project-price-form summary{cursor:pointer;font-size:12.5px;font-weight:550;color:var(--text-2);padding:2px 0}
-#project-price-form details[open] summary{margin-bottom:8px}
 .linkbtn{all:unset;cursor:pointer;font-size:12px;color:var(--acc-ink);padding:5px 0}
 .linkbtn:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:4px}
-.route-top .tag{font-size:11px;font-weight:600;color:var(--ok);border:1px solid currentColor;border-radius:20px;padding:1px 8px;white-space:nowrap}
+.route-top .tag{font:600 11px var(--f);color:var(--ok);border:1px solid currentColor;border-radius:20px;padding:1px 8px;white-space:nowrap}
 .route-cost{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;margin-top:10px;padding-top:9px;border-top:1px solid var(--line)}
 .route-cost b{font-size:16px;font-weight:650;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
 .route-cost.best b{color:var(--ok)}
@@ -610,7 +630,7 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
 .route-more p{margin:0 0 6px;font-size:12px;color:var(--text-2)}
 .route-more summary{cursor:pointer;font-size:12.5px;font-weight:550;color:var(--text-2);padding:2px 0}
 .route-more ul{list-style:none;margin:4px -8px 0;padding:0;max-height:176px;overflow:auto}
-.route-more li button{all:unset;box-sizing:border-box;width:100%;display:flex;gap:10px;align-items:center;padding:6px 8px;border-radius:8px;font-size:12.5px;cursor:pointer}
+.route-more li button{all:unset;box-sizing:border-box;flex:1;min-width:0;display:flex;gap:10px;align-items:center;padding:6px 8px;border-radius:8px;font-size:12.5px;cursor:pointer}
 .route-more li button:hover{background:var(--fill)}
 .route-more li button.on{background:var(--fill-2)}
 .route-more .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}
@@ -838,7 +858,8 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
         <p data-i18n="project.sub">Open the cables KMZ.</p></div>
       </div>
       <div class="sec">
-        <div class="drop" data-accept=".kmz,.kml" id="project-drop"></div>
+        <div class="drop" data-accept=".kmz,.kml,.projetista" id="project-drop"></div>
+        <div id="project-last" hidden><button type="button" class="continue" id="project-continue"><i data-icon="rotate-ccw"></i><span><b data-i18n="poles.continue">Continue where you stopped</b><small id="project-last-name"></small></span></button></div>
         <div class="pbar" id="project-progress" hidden>
           <div class="pbar-label"><span id="project-progress-text"></span><b id="project-progress-pct"></b></div>
           <div class="pbar-track"><div class="pbar-fill" id="project-progress-fill"></div></div>
@@ -849,25 +870,26 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
     <div id="project-work" hidden>
       <div class="work-head">
         <input type="text" id="project-title" data-i18n-title="poles.rename" spellcheck="false">
+        <span class="spin" id="project-busy" hidden></span>
+        <button class="iconbtn" id="project-save" data-i18n-title="poles.save_t"><i data-icon="save"></i></button>
         <button class="iconbtn" id="project-new" data-i18n-title="project.open_other"><i data-icon="folder-open"></i></button>
       </div>
-      <div class="route-scroll">
+      <div class="tabs" id="project-tabs" role="tablist">
+        <button type="button" role="tab" data-tab="list" data-i18n="project.tab_list">Projects</button>
+        <button type="button" role="tab" data-tab="values" data-i18n="project.tab_values">Prices</button>
+      </div>
+      <div class="route-scroll" id="project-tab-list">
         <div class="route-price">
-          <label class="opt"><span><b data-i18n="project.price">Cheapest project</b><small data-i18n="project.price_s"></small></span><span class="switch"><input type="checkbox" id="project-price"><i></i></span></label>
-          <div id="project-price-form" hidden>
-            <div class="price-row"><label for="price-cable" data-i18n="price.cable">Cable</label><span class="money"><i>R$</i><input type="text" inputmode="decimal" id="price-cable" data-price="cable" placeholder="0,00"><i data-i18n="price.per_m">/m</i></span></div>
-            <div class="price-row"><label for="price-rent-of" data-i18n="price.rent_of">Pole rent</label><select id="price-rent-of"></select></div>
-            <p class="price-from" id="price-from"></p>
-            <details id="price-more"><summary data-i18n="price.more">Other prices</summary>
-              <div id="price-others"></div>
-              <button type="button" class="linkbtn" id="price-reset" data-i18n="price.reset">Back to the reference prices</button>
-            </details>
-            <div id="price-status"></div>
-          </div>
+          <label class="opt"><span><b data-i18n="project.price">Cheapest project</b><small data-i18n="project.price_s"></small></span><span class="switch"><input type="checkbox" id="project-price" data-price-on><i></i></span></label>
+          <button type="button" id="price-brief" hidden><span></span><b data-i18n="price.change">Change</b></button>
         </div>
         <div id="project-list"></div>
       </div>
-      <div class="work-foot">
+      <div class="route-scroll" id="project-tab-values" hidden>
+        <label class="opt"><span><b data-i18n="price.on">Work out the costs</b></span><span class="switch"><input type="checkbox" data-price-on><i></i></span></label>
+        <div id="project-values"></div>
+      </div>
+      <div class="work-foot" id="project-foot">
         <label class="opt" id="project-stops-row"><span><b id="project-stops-text"></b><small data-i18n="project.stops_s"></small></span><span class="switch"><input type="checkbox" id="project-stops"><i></i></span></label>
         <button class="btn sec block" id="project-all"><i data-icon="layers"></i><span data-i18n="project.all">Export all in one KMZ</span></button>
         <div class="result" id="project-res"></div>
@@ -918,6 +940,7 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
         <button type="button" role="tab" data-tab="poles" data-i18n="poles.title">Poles</button>
         <button type="button" role="tab" data-tab="issues"><span data-i18n="poles.tab_issues">Check</span><em id="poles-issue-count"></em></button>
         <button type="button" role="tab" data-tab="options" data-i18n="poles.tab_options">Options</button>
+        <button type="button" role="tab" data-tab="cost" data-i18n="poles.tab_cost">Cost</button>
       </div>
       <div class="tab" id="poles-tab-cables">
         <div id="poles-cities" hidden><div class="chips" id="poles-cities-list"></div><p class="muted" data-i18n="poles.cities_hint"></p></div>
@@ -932,6 +955,11 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
         <div id="poles-pole-list" class="scroll"></div>
       </div>
       <div class="tab" id="poles-tab-issues" hidden><div id="poles-issues" class="scroll"></div></div>
+      <div class="tab" id="poles-tab-cost" hidden><div class="scroll">
+        <label class="opt"><span><b data-i18n="price.on">Work out the costs</b><small data-i18n="price.on_s"></small></span><span class="switch"><input type="checkbox" id="poles-price" data-price-on><i></i></span></label>
+        <div id="poles-bill" hidden><div id="poles-bill-in"></div><button type="button" class="btn sm sec block" id="poles-budget"><i data-icon="file-spreadsheet"></i><span data-i18n="budget.export">Budget spreadsheet</span></button></div>
+        <div id="poles-values"></div>
+      </div></div>
       <div class="tab" id="poles-tab-options" hidden>
         <label class="f" data-i18n="poles.path">Draw the cables</label>
         <div class="seg wide" id="poles-path"><button type="button" data-path="street" data-i18n="poles.path_street">Street centre</button><button type="button" data-path="poles" data-i18n="poles.path_poles">Pole to pole</button></div>
@@ -1113,6 +1141,7 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
 <script src="/icons.js"></script>
 <script src="/i18n.js"></script>
 <script src="/app.js"></script>
+<script src="/budget.js"></script>
 <script src="/routes.js"></script>
 <script src="/poles.js"></script>
 </body>

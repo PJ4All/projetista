@@ -20,11 +20,11 @@ const pole = {
   solved: null,          // the answer to `edit`, one entry for each cable of `active()`
   shown: [],             // the cables behind `solved.cables`, in its order
   places: new Map(),     // pole ID -> {id, lon, lat, used, cables, registered, ...} as drawn now
-  tool: 'select', cable: null, pole: null, tab: 'cables', working: false, saved: true,
+  tool: 'select', cable: null, pole: null, tab: 'cables', working: false, priced: -1,
 };
 const poleClone = value => JSON.parse(JSON.stringify(value));
 const poleNumber = (value, digits = 0) => Number(value).toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en', {maximumFractionDigits: digits});
-const poleMetres = value => metric(value, 'm', 'km', 1000);
+const poleMetres = value => value >= 1000 ? routeMetres(value) : metric(value >= 100 ? Math.round(value) : value, 'm', 'km', 1000);
 const cableEdit = key => pole.edit.cables[key] || {};
 const cableName = cable => cableEdit(cable.key).name || cable.name;
 const cableColor = cable => cableEdit(cable.key).color || (cableEdit(cable.key).drawn ? POLE_COLOR.drawn : POLE_COLOR.cable);
@@ -44,7 +44,7 @@ function poleClose() {
   Object.assign(pole, {source: null, edit: newEdit(), undo: [], redo: [], solved: null, shown: [], cables: [], places: new Map(), cable: null, pole: null});
   polView.map && polView.map.closePopup();
   if (polView.map) { polView.show({type: 'FeatureCollection', features: []}, [], {fit: false}); polView.setHint(''); }
-  poleMarks.clearLayers();
+  poleMarks.clearLayers(); poleCosts.draw(null);
   polePaint();
   poleLast();
 }
@@ -79,16 +79,28 @@ function polesNow() {
     });
 }
 
+// The boxes of the file beside the cables that are kept, in the order they are sent.
+const BOX_NEAR_M = 60;
+function boxesNow(shown) {
+  return boxesOf(pole.source).filter(({at: [lon, lat]}) => {
+    const k = 111195, w = k * Math.cos(lat * Math.PI / 180), xy = c => L.point((c[0] - lon) * w, (c[1] - lat) * k), here = L.point(0, 0);
+    return shown.some(cable => cable.coords.some((c, i) => i && L.LineUtil.pointToSegmentDistance(here, xy(cable.coords[i - 1]), xy(c)) < BOX_NEAR_M));
+  });
+}
+
 // Works the project out. Only the last request counts when several are waiting.
 let poleTurn = 0;
 async function poleSolve(fit) {
   const turn = ++poleTurn, {edit} = pole;
   const shown = pole.cables.filter(cable => !cableEdit(cable.key).gone), poles = polesNow();
+  const boxes = prices.on ? boxesNow(shown) : [];
+  pole.priced = priceTurn;
   pole.working = true; polePaintBusy();
   try {
     const answer = shown.length ? await api('poles/solve', {
       cables: shown.map(cable => ({coords: cable.coords, as_drawn: !!cableEdit(cable.key).drawn, pulls: cableEdit(cable.key).pulls || []})),
       poles, kerb: edit.options.kerb, reach_m: edit.options.reach, span_m: edit.options.span, share: edit.options.share,
+      price: priceSent(pole.source, {boxes, own: shown.map(cable => cableEdit(cable.key).fibres || 0), names: shown.map(cableName)}),
     }) : {cables: [], moved: [], issues: [], bare_m: 0};
     if (turn !== poleTurn) return false;
     const moved = new Map(answer.moved.map(item => [item.id, item])), users = new Map();
@@ -103,7 +115,7 @@ async function poleSolve(fit) {
       return [item.id, {...item, lon: at.lon, lat: at.lat, cables: users.get(item.id) || [], used: users.has(item.id),
         registered: away ? [first.lon, first.lat] : null}];
     }));
-    Object.assign(pole, {solved: answer, shown});
+    Object.assign(pole, {solved: answer, shown, boxes});
     if (pole.cable !== null && !shown.some(cable => cable.key === pole.cable)) pole.cable = null;
     if (pole.pole !== null && !pole.places.has(pole.pole)) pole.pole = null;
     poleDraw(fit); polePaint(); poleKeep();
@@ -147,7 +159,7 @@ const setPole = (edit, id, change) => { edit.poles[id] = {...edit.poles[id], ...
 
 // Kept on this computer after every change, so closing the app loses nothing.
 let poleTimer;
-const poleFile = () => ({projetista: 'poles', version: 1, title: pole.title, saved: new Date().toISOString(), source: pole.source, edit: pole.edit});
+const poleFile = () => ({projetista: 'poles', version: 1, title: pole.title, saved: new Date().toISOString(), source: pole.source, edit: pole.edit, prices: priceFile()});
 function poleKeep() {
   clearTimeout(poleTimer);
   if (!settings.recent) return;
@@ -159,12 +171,41 @@ async function poleForget() {
   await api('poles/keep', {project: null}).catch(() => {});
   $('#poles-last').hidden = true;
 }
-async function poleLast() {
-  const box = $('#poles-last');
+const poleLast = () => paintLast('poles');
+// The project a screen had when the app was closed, one click away.
+async function paintLast(screen) {
+  const box = $(`#${screen}-last`);
   let last = null;
-  if (settings.recent) try { last = (await api('poles/last')).project; } catch (e) { /* none */ }
+  if (settings.recent) try { last = (await api('poles/last', {screen})).project; } catch (e) { /* none */ }
   box.hidden = !last;
-  if (last) $('#poles-last-name').textContent = `${last.title} · ${new Date(last.saved).toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en', {dateStyle: 'short', timeStyle: 'short'})}`;
+  if (last) $(`#${screen}-last-name`).textContent = `${last.title} · ${new Date(last.saved).toLocaleString(localeNow(), {dateStyle: 'short', timeStyle: 'short'})}`;
+}
+const startSaved = project => {
+  if (project.projetista === 'project') return routeStart(project);
+  priceOpen(project.prices);
+  return poleStart(project.source, project.title, project.edit);
+};
+async function openLast(screen) {
+  const stop = showPoleProgress(screen);
+  try {
+    const {project} = await api('poles/last', {screen, whole: true});
+    if (project) await startSaved(project);
+  } catch (e) { savedFailed(screen, e); } finally { stop(); }
+}
+// A saved project opens on the screen it was made on, wherever the file was dropped.
+async function openSaved(file, screen) {
+  let stop = showPoleProgress(screen);
+  status($(`#${screen}-status`), '', '');
+  try {
+    const {project} = await api('poles/open', {file});
+    const home = project.projetista === 'project' ? 'project' : 'poles';
+    if (home !== screen) { stop(); show(home); stop = showPoleProgress(screen = home); }
+    await startSaved(project);
+  } catch (e) { savedFailed(screen, e); } finally { stop(); }
+}
+function savedFailed(screen, e) {
+  if (screen === 'project') { if (!routes.answer) routes.source = null; routePaint(); } else { if (!pole.solved) pole.source = null; polePaint(); }
+  status($(`#${screen}-status`), 'warn', esc(e.message));
 }
 
 // ------------------------------------------------------------------ the map
@@ -192,7 +233,9 @@ function poleDraw(fit) {
   // Unused poles are the background; used ones stand out.
   poleDots(true);
   poleMark();
+  poleCosts.draw(pole.solved.cost);
 }
+const poleCosts = new CostMarks(polView);
 // From far away thousands of unused poles only hide the city: they appear up close.
 const POLE_CLOSE = 17;
 const unusedShown = () => pole.edit.options.unused && polView.map.getZoom() >= POLE_CLOSE;
@@ -476,8 +519,8 @@ function polePaint() {
   const issues = poleIssues();
   $('#poles-issue-count').textContent = issues.length ? poleNumber(issues.length) : '';
   $$('#poles-tabs button').forEach(b => { b.classList.toggle('on', b.dataset.tab === pole.tab); b.setAttribute('aria-selected', String(b.dataset.tab === pole.tab)); });
-  ['cables', 'poles', 'issues', 'options'].forEach(tab => { $('#poles-tab-' + tab).hidden = tab !== pole.tab; });
-  ({cables: polePaintCables, poles: polePaintPoles, issues: () => polePaintIssues(issues, bare), options: polePaintOptions})[pole.tab]();
+  ['cables', 'poles', 'issues', 'options', 'cost'].forEach(tab => { $('#poles-tab-' + tab).hidden = tab !== pole.tab; });
+  ({cables: polePaintCables, poles: polePaintPoles, issues: () => polePaintIssues(issues, bare), options: polePaintOptions, cost: polePaintCost})[pole.tab]();
 }
 
 function polePaintCities() {
@@ -509,6 +552,7 @@ function polePaintCables() {
       ${open && s ? `<div class="cable-more">
         <div class="seg wide" role="group"><button type="button" data-drawn="" class="${e.drawn ? '' : 'on'}">${esc(t('poles.on_street'))}</button><button type="button" data-drawn="1" class="${e.drawn ? 'on' : ''}">${esc(t('poles.as_drawn'))}</button></div>
         <div class="row name"><input type="text" data-in="name" aria-label="${esc(t('poles.name'))}" value="${esc(cableName(cable))}"><input type="color" data-in="color" aria-label="${esc(t('poles.color'))}" value="${esc(cableColor(cable))}"></div>
+        ${pole.solved.cost ? `<div class="price-row"><span>${esc(t('budget.fibres'))}</span>${fibreSelect(pole.solved.cost.fibres[at], cableName(cable))}</div>` : ''}
         <input type="text" data-in="note" placeholder="${esc(t('poles.note'))}" aria-label="${esc(t('poles.note'))}" value="${esc(e.note || '')}">
         ${(e.pulls || []).length ? `<div class="pulls"><small>${esc(t('poles.goes_by'))}</small>${e.pulls.map(id => `<span class="chip on">${esc(pole.places.has(id) ? poleLabel(pole.places.get(id)) : id)}<button type="button" data-release="${esc(id)}" aria-label="${esc(t('poles.release'))}">${icon('x')}</button></span>`).join('')}</div>` : ''}
         <button type="button" class="btn sm sec block" data-do="pull">${icon('route')}${esc(t('poles.pull_cable'))}</button></div>` : ''}</div>`;
@@ -530,9 +574,18 @@ function polePaintCables() {
       input.onkeydown = e => { if (e.key === 'Enter') input.blur(); };
     });
     row.querySelectorAll('[data-release]').forEach(b => b.onclick = () => poleRelease(b.dataset.release, key));
+    const fibres = row.querySelector('[data-fibres]');
+    if (fibres) fibres.onchange = () => poleEdit(edit => setCable(edit, key, {fibres: Number(fibres.value)}));
     const pull = row.querySelector('[data-do=pull]');
     if (pull) pull.onclick = () => poleTool('pull');
   });
+}
+function polePaintCost() {
+  const {cost, cables} = pole.solved;
+  priceHost($('#poles-values'));
+  $('#poles-values').hidden = !prices.on;
+  $('#poles-bill').hidden = !cost;
+  if (cost) $('#poles-bill-in').innerHTML = `<div class="route-cost"><b>${money(cost.total)}</b><small>${esc(t('project.cost_s', {build: money(cost.build), rent: money(cost.rent_month)}))}</small></div>${costBill(cost, cables.reduce((sum, cable) => sum + cable.length_m, 0))}`;
 }
 const POLES_LISTED = 150;
 function polePaintPoles() {
@@ -588,15 +641,12 @@ function showPoleProgress(screen = 'poles') {
   return () => { stopped = true; clearInterval(timer); bar.hidden = true; start.classList.remove('loading'); };
 }
 async function poleOpen(file) {
+  if (/\.projetista$/i.test(file.name)) return openSaved(file, 'poles');
   const stop = showPoleProgress();
   status($('#poles-status'), '', '');
   try {
-    if (/\.projetista$/i.test(file.name)) {
-      const {project} = await api('poles/open', {file});
-      return await poleStart(project.source, project.title, project.edit);
-    }
     const j = await api('poles/load', {cables: file});
-    const source = {file: file.name, lines: j.lines, names: j.names || [], poles: j.poles, cities: j.cities || []};
+    const source = {file: file.name, lines: j.lines, names: j.names || [], poles: j.poles, cities: j.cities || [], stops: j.stops || []};
     await poleStart(source, file.name.replace(/\.[^.]+$/, ''));
   } catch (e) {
     if (!pole.solved) pole.source = null;
@@ -605,29 +655,28 @@ async function poleOpen(file) {
   } finally { stop(); }
 }
 dropzone('poles-cables', file => poleOpen(file));
-$('#poles-continue').onclick = async () => {
-  const stop = showPoleProgress();
-  try {
-    const {project} = await api('poles/last', {whole: true});
-    if (project) await poleStart(project.source, project.title, project.edit);
-  } catch (e) { pole.source = null; polePaint(); status($('#poles-status'), 'warn', esc(e.message)); } finally { stop(); }
-};
+$('#poles-continue').onclick = () => openLast('poles');
 
 // ------------------------------------------------------------------ saving
 const base64 = text => { const bytes = new TextEncoder().encode(text); let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
 $('#poles-save').onclick = () => save({name: (pole.title || 'postes') + '.projetista', b64: base64(JSON.stringify(poleFile()))});
-$('#poles-export').onclick = click => busy(click.currentTarget, async () => {
-  const {options} = pole.edit, cities = new Map(pole.source.cities.map(city => [city.code, city.name]));
-  const poles = [...pole.places.values()].filter(item => item.used || options.out_unused).map(item => {
+const poleOut = all => {
+  const cities = new Map(pole.source.cities.map(city => [city.code, city.name]));
+  return [...pole.places.values()].filter(item => item.used || all).map(item => {
     const e = pole.edit.poles[item.id] || {};
     return {id: item.id, name: e.name || '', lon: item.lon, lat: item.lat, used: item.used, city: cities.get(item.mun) || '', note: e.note || '',
       cables: item.cables.map(at => cableName(pole.shown[at])), registered: item.registered};
   });
+};
+$('#poles-export').onclick = click => busy(click.currentTarget, async () => {
+  const {options} = pole.edit;
   const cables = pole.shown.map((cable, at) => ({name: cableName(cable), coords: cablePath(at), drawn: options.out_drawn ? cable.coords : null, note: cableEdit(cable.key).note || '',
     poles: pole.solved.cables[at].poles.length, longest_m: pole.solved.cables[at].longest_m, color: cableColor(cable)}));
-  const j = await api('poles/export', {title: pole.title || 'postes', lang: LANG, format: options.format, cables, poles});
+  const j = await api('poles/export', {title: pole.title || 'postes', lang: LANG, format: options.format, cables, poles: poleOut(options.out_unused), points: outPoints(pole.solved.cost, pole.boxes, pole.shown.map(cableName))});
   offerDownload('#poles-res', j.file);
 });
+$('#poles-budget').onclick = click => busy(click.currentTarget, () => budgetExport('#poles-res', {title: pole.title, name: '', source: pole.source, cost: pole.solved.cost, files: pole.boxes, poles: poleOut(false),
+  cables: pole.shown.map((cable, at) => { const {length_m: way, poles, longest_m: longest} = pole.solved.cables[at]; return {name: cableName(cable), way, poles: poles.length, longest}; })}));
 
 // ------------------------------------------------------------------ wiring
 $('#poles-undo').onclick = poleUndo;
@@ -673,7 +722,7 @@ document.addEventListener('keydown', e => {
   }
   if (run) { e.preventDefault(); run(); }
 });
-onShow.poles = () => { poleWire(); if (!pole.source) poleLast(); };
+onShow.poles = () => { poleWire(); if (!pole.source) poleLast(); else if (pole.solved) { if (pole.tab === 'cost') polePaintCost(); priceApply(); } };
 rerenders.push(() => { if (pole.source && pole.solved) { poleDraw(false); polePaint(); poleTool(pole.tool); } });
 
 // ------------------------------------------------------------------ start of the whole page

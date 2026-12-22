@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.0
+
+### Added
+- **Splices, boxes and slack in the sum.** A box goes where a cable branches or joins another, where a reel ends, and where the file already has one (CEO, CTO, NAP, "caixa"...). Fusions are counted by the fibres of the cables that end there. The cable to buy has a percentage to spare and what is left at each box. Boxes go on the nearest pole of their cable.
+- **Cables by number of fibres.** The app reads it from the name (*Backbone 72FO*) and it can be changed cable by cable, each with its price by metre.
+- **Reference prices for everything**, each with its source, so there is a sum with one click. The percentage to spare is an assumption (5%): no rule was found that sets it.
+- **Budget spreadsheet** (Excel) with formulas: budget, comparison of the projects, cables, poles, boxes and the assumptions with their sources.
+- **Costs in Poles** too, in a tab of their own: the sum follows every change.
+- Boxes and new poles on the map and in the KMZ, each in its folder.
+- **Save a project** of the *Project* screen (Ctrl+S), open it again, or continue where you stopped. A saved project keeps its prices and opens on the screen it belongs to.
+
+### Changed
+- The prices have a tab of their own in *Project*.
+- Ctrl+S in *Project* saves the project; before, it exported the KMZ.
+- Kilometres are written the same way in *Poles* and *Project*.
+
 ## 0.8.0
 
 ### Added

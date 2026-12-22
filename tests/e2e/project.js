@@ -107,34 +107,89 @@ function kml(b64) {
   check(spare[1][0] === 'shortest' && Math.abs(spare[0][1] - 1100) < 3 && Math.abs(spare[1][1] - 900) < 3, 'the shortest has less cable than the original: ' + spare.map(p => p.join(' ')).join(', '));
 
   // The cheapest: only when it is asked for, and never dearer than any other.
-  check(!await page.$('.route-cost') && !await page.isVisible('#project-price-form'), 'no costs until they are asked for');
-  await page.click('.route-price .switch');
-  check(await page.isVisible('#price-status .info') && !await page.$('.route-cost'), 'it asks for the price of the cable');
-  check(await page.inputValue('#price-rent-of') === 'cemig', 'in Minas Gerais the rent starts with the one of Cemig');
+  check(!await page.$('.route-cost') && !await page.isVisible('#price-brief'), 'no costs until they are asked for');
   const priced = async act => { const n = await page.evaluate(() => routes.ask); await act(); await page.waitForFunction(n => routes.ask > n && !routes.working, n); return page.evaluate(() => routes.answer.projects); };
   const type = (id, text) => priced(async () => { await page.fill(id, text); await page.press(id, 'Enter'); });
-  let found = await type('#price-cable', '5,50');
+  let found = await priced(() => page.click('.route-price .switch'));
   const total = p => p.cost.total, close = (a, b) => Math.abs(a - b) < .01;
+  check(found.every(p => total(p) > 0) && /5,05.*5%.*10,89/.test(await page.textContent('#price-brief')), 'with one click there is a sum, from the reference prices: ' + (await page.textContent('#price-brief span')));
+  await page.click('#price-brief');
+  check(await page.isVisible('#price-cable-12') && !await page.isVisible('#project-list'), 'the prices have a tab of their own');
+  check(await page.inputValue('#price-rent-of') === 'cemig', 'in Minas Gerais the rent starts with the one of Cemig');
+  if (shots) await page.screenshot({path: shots + '/prices.png'});
+  found = await type('#price-cable-12', '5,50');
   check(found.filter(p => p.cheapest).length === 1 && found.every(p => total(p) >= total(found.find(q => q.cheapest)) - .01), 'one is the cheapest: ' + found.map(p => `${p.kind} ${Math.round(total(p))}`).join(', '));
-  check(found.every(p => close(p.cost.cable, p.length_m * 5.5) && close(p.cost.launch, p.length_m * 2.7) && close(p.cost.rent_month, p.poles * 10.89) && close(p.cost.rent, p.cost.rent_month * 60)
-    && close(p.cost.fittings, (p.poles + p.cost.new_poles) * 65.9) && close(p.cost.new_poles_cost, p.cost.new_poles * 1850) && close(total(p), p.cost.cable + p.cost.launch + p.cost.fittings + p.cost.new_poles_cost + p.cost.rent)), 'each sum is right, item by item');
-  check(found[0].cost.new_poles > 0, 'cable without poles pays for new ones: ' + found[0].cost.new_poles);
-  const winner = found.find(p => p.cheapest).kind;
-  check(await page.getAttribute('.route.open', 'data-kind') === winner && await page.isVisible(`[data-kind=${winner}] .route-cost.best`), 'the cheapest is the one shown');
-  check(await page.getAttribute('.route', 'data-kind') === winner, 'and it comes first');
-  await page.click('.route.open [data-bill] summary');
-  check(/Total em 60 meses/.test(await page.textContent('.route-bill')), 'the sum can be seen');
-  if (shots) await page.screenshot({path: shots + '/cheapest.png'});
+  check(found.every(p => close(p.cost.cable_m, p.length_m * 1.05 + 10 * p.cost.boxes.reduce((n, box) => n + box.cables.length, 0))), 'the cable to buy has the slack and what is left at each box');
+  check(found.every(({cost: c, poles}) => close(c.cable, c.cable_m * 5.5) && close(c.launch, c.cable_m * 2.7) && close(c.rent_month, poles * 10.89) && close(c.rent, c.rent_month * 60) && close(c.boxes_cost, c.boxes.length * 476.7) && close(c.fusions_cost, c.fusions * 35)
+    && close(c.fittings, (poles + c.new_poles) * 65.9) && close(c.new_poles_cost, c.new_poles * 1850) && close(c.total, c.cable + c.launch + c.boxes_cost + c.fusions_cost + c.fittings + c.new_poles_cost + c.rent)), 'each sum is right, item by item');
+  check(found[0].cost.boxes.map(box => box.kind + box.fusions).join() === 'file0,branch12', 'the box of the file and one for the branch: ' + found[0].cost.boxes.map(box => box.kind + box.fusions).join());
+  check(found[0].cost.new_poles > 0 && found[0].cost.new_poles_at.length === found[0].cost.new_poles, 'cable without poles pays for new ones: ' + found[0].cost.new_poles);
   found = await priced(() => page.selectOption('#price-rent-of', 'law'));
   check(close(found[0].cost.rent_month, found[0].poles * 5.84), 'the rent can be changed');
-  await page.click('#price-more summary');
   found = await type('#price-new_pole', '1.000,00');
   check(close(found[0].cost.new_poles_cost, found[0].cost.new_poles * 1000), 'and the other prices too');
   check(await page.evaluate(() => [readPrice('1.234,50'), readPrice('1234.5'), readPrice('R$ 5'), readPrice('1.850'), readPrice('x')].join()) === '1234.5,1234.5,5,1850,0', 'prices are read the way they are written');
+  check(await page.evaluate(() => { const old = priceFrom({on: true, cable: 7, launch: 3}); return old.cables[12] === 7 && old.cables[24] === 6.88 && old.launch === 3 && old.slack === 5; }), 'the prices of an earlier version still count');
+  check(await page.evaluate(() => ['CEO-01', 'CX 12', 'P_CTO3', 'Caixa de emenda', 'Cliente', 'Napoleão', 'Escritório'].map(name => +BOX_NAME.test(name)).join('')) === '1111000', 'boxes are told by their names');
   found = await priced(() => page.click('#price-reset'));
-  check(close(found[0].cost.rent_month, found[0].poles * 10.89), 'and go back to the reference');
-  await page.click('.route-price .switch'); await page.waitForFunction(() => !routes.working && !routes.answer.projects.some(p => p.cost));
-  check(!await page.$('.route-cost'), 'turned off, the costs go away');
+  check(close(found[0].cost.rent_month, found[0].poles * 10.89) && close(found[0].cost.cable, found[0].cost.cable_m * 5.05), 'and go back to the reference');
+
+  await page.click('#project-tabs [data-tab=list]');
+  const winner = found.find(p => p.cheapest).kind;
+  check(await page.getAttribute('.route', 'data-kind') === winner && await page.isVisible(`[data-kind=${winner}] .route-cost.best`), 'the cheapest comes first');
+  await page.click(`[data-kind=${winner}] .route-main`);
+  await page.click('.route.open [data-bill] summary');
+  check(/Total em 60 meses/.test(await page.textContent('.route-bill')) && /Caixas de emenda/.test(await page.textContent('.route-bill')), 'the sum can be seen');
+  check(await page.$$eval('.box-pin', all => all.length) === found.find(p => p.cheapest).cost.boxes.length, 'the boxes are on the map');
+  if (!await page.isVisible('.route.open [data-fibres]')) await page.click('.route.open [data-list] summary');
+  found = await priced(() => page.selectOption('.route.open [data-fibres]', '72'));
+  check(found[0].cost.fibres.join() === '72,12' && found[0].cost.prices.join() === '14.19,5.05', 'each cable has its fibres and its price');
+  if (shots) await page.screenshot({path: shots + '/cheapest.png'});
+
+  // The spreadsheet and the KMZ have the boxes and the new poles.
+  let sheet; const onSheet = async r => { if (/sheet\/xlsx/.test(r.url())) sheet = {sent: r.request().postDataJSON(), got: await r.json()}; };
+  page.on('response', onSheet);
+  await page.click('.route.open [data-do=budget]'); for (let i = 0; i < 60 && !sheet; i++) await page.waitForTimeout(50);
+  const [money, compared] = sheet.sent.sheets, open_ = await page.evaluate(() => routeOf(routes.chosen).cost);
+  check(/^Bairro - .* - Orçamento\.xlsx$/.test(sheet.got.file.name) && sheet.sent.sheets.map(x => x.name).join() === 'Orçamento,Comparação,Cabos,Postes,Caixas de emenda,Premissas', 'the budget goes to a spreadsheet: ' + sheet.got.file.name);
+  check(close(money.rows[money.rows.length - 1][4].v, open_.total) && compared.rows.length === found.length + 1, 'with the same total');
+  if (process.env.SHEET) require('fs').writeFileSync(process.env.SHEET, Buffer.from(sheet.got.file.b64, 'base64'));
+  file = await exported(() => page.click('.route.open [data-do=export]')); text = kml(file.b64);
+  check(/<name>Caixas de emenda<\/name>/.test(text) && /<name>CEO-01<\/name>/.test(text) && /<name>CX-01<\/name>/.test(text) && (/<name>Postes novos<\/name>/.test(text) === open_.new_poles > 0), 'the KMZ has the boxes and the new poles');
+
+  // Saved, closed and opened again: the same project.
+  const facts = () => page.evaluate(() => JSON.stringify([routes.title, routes.chosen, routes.fibres, prices, routes.answer.projects.map(p => [p.kind, p.cost.total])]));
+  const kept = await facts();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+  const saved = require('fs').readFileSync(await download.path());
+  check(download.suggestedFilename() === 'Bairro.projetista' && JSON.parse(saved).projetista === 'project', 'Ctrl+S saves the project');
+  await page.waitForTimeout(1500); // kept by itself
+  await page.reload(); await page.keyboard.press('Control+5'); await page.waitForSelector('#project-continue');
+  await page.click('#project-continue'); await page.waitForSelector('#project-list .route');
+  check(await facts() === kept, 'after closing, it goes on where it stopped');
+  await page.click('#project-new'); await page.waitForSelector('#project-drop');
+  await page.evaluate(() => { Object.assign(prices, priceDefaults(), {on: false, launch: 9}); });
+  await page.keyboard.press('Control+4'); // the file knows the screen it belongs to
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#poles-cables')]);
+  await chooser.setFiles({name: 'Bairro.projetista', mimeType: 'application/json', buffer: saved});
+  await page.waitForFunction(() => routes.answer && !routes.working);
+  check(await page.isVisible('#project-list .route') && await facts() === kept, 'the saved file opens on its screen, with its prices');
+
+  // In Poles the sum follows every change.
+  await page.click('[data-kind=original] .route-main'); await page.click('.route.open [data-do=edit]'); await page.waitForFunction(() => pole.solved && !pole.working);
+  await page.click('#poles-tabs [data-tab=cost]');
+  const same = await page.evaluate(() => [pole.solved.cost.total, routes.answer.projects[0].cost.total, pole.solved.cost.fibres.join()]);
+  check(Math.abs(same[0] - same[1]) < 1 && same[2] === '72,12' && await page.isVisible('#poles-bill .route-bill') && await page.isVisible('#price-cable-12'), 'Poles gives the same sum: ' + same.slice(0, 2).map(Math.round).join(' and '));
+  if (shots) await page.screenshot({path: shots + '/poles-cost.png'});
+  await page.click('#poles-tabs [data-tab=cables]'); await page.click('#poles-list .cable:nth-child(2) [data-do=gone]'); await page.waitForFunction(() => pole.shown.length === 1 && !pole.working);
+  check(await page.evaluate(() => pole.solved.cost.boxes.length) === 1, 'without the branch, its box goes too');
+  sheet = null; await page.click('#poles-tabs [data-tab=cost]'); await page.click('#poles-budget'); for (let i = 0; i < 60 && !sheet; i++) await page.waitForTimeout(50);
+  check(sheet && sheet.got.file.name === 'Bairro - Original - Orçamento.xlsx', 'and has its spreadsheet');
+  await page.evaluate(() => { pole.undo = []; });
+  await page.click('button[data-t=project]');
+
+  found = await priced(() => page.click('.route-price .switch'));
+  check(!await page.$('#project .route-cost') && !await page.$('#project-map .box-pin') && !found.some(p => p.cost), 'turned off, the costs go away');
   await page.click('[data-kind=poles] .route-main');
 
   // On to Poles.
@@ -145,7 +200,11 @@ function kml(b64) {
   await page.click('button[data-t=project]');
   await page.click('#project-new');
   check(await page.isVisible('#project-drop') && !await page.isVisible('#project-work'), 'another file can be opened');
-  const missing = await page.evaluate(() => { const keys = o => Object.keys(o).filter(k => /^(project|price|nav|kind|set)\./.test(k)); return keys(I18N.en).filter(k => !(k in I18N.pt)).concat(keys(I18N.pt).filter(k => !(k in I18N.en))); });
+  await page.waitForSelector('#project-continue');
+  await page.evaluate(() => { openSettings(true); }); await page.waitForFunction(() => /projeto com rotas/.test($('#set-saved-n').textContent));
+  await page.click('#set-clear'); await page.waitForFunction(() => $('#project-last').hidden);
+  check((await page.evaluate(() => api('poles/last', {screen: 'project'}))).project === null, 'clearing the history takes the kept project too');
+  const missing = await page.evaluate(() => { const keys = o => Object.keys(o).filter(k => /^(project|price|budget|poles|nav|kind|set)\./.test(k)); return keys(I18N.en).filter(k => !(k in I18N.pt)).concat(keys(I18N.pt).filter(k => !(k in I18N.en))); });
   check(!missing.length, 'every text is in both languages ' + missing.join());
   check(!errors.length, 'no console errors ' + errors.join(' | '));
   await b.close(); streets.close();
