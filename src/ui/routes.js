@@ -5,7 +5,7 @@
 
 const routeView = new Viewer('project-map');
 routeView.blocked = () => true; // a click chooses a project
-const ROUTE_LOOK = {original: '#94a3b8', shortest: '#ff6a2b', poles: '#22c55e', elsewhere: '#a78bfa'};
+const ROUTE_LOOK = {original: '#94a3b8', shortest: '#ff6a2b', second: '#ff6a2b', poles: '#22c55e', elsewhere: '#a78bfa'};
 const routes = {source: null, title: '', answer: null, chosen: 'shortest', cable: null, stops: false, listed: false, working: false};
 const routeName = kind => t('project.' + kind);
 const routeOf = kind => routes.answer.projects.find(p => p.kind === kind);
@@ -92,7 +92,7 @@ const signed = (value, text) => (value < 0 ? '−' : '+') + text;
 function routeSays(p) {
   if (p.kind === 'original') return t('project.original_s');
   if (p.alike) return t('project.alike');
-  return t(`project.${p.kind}_${p.next_best && p.kind === 'shortest' ? 'next' : 's'}`);
+  return t(`project.${p.kind}_s`);
 }
 function routePaint() {
   const on = !!routes.answer;

@@ -58,7 +58,7 @@ function kml(b64) {
   await open(); await page.waitForSelector('#project-list .route');
   check(asked.room === true, 'poles are asked for around the cables too');
   const kinds = await page.$$eval('.route', all => all.map(e => e.dataset.kind));
-  check(kinds.join() === 'original,shortest,poles,elsewhere', 'the original and three others');
+  check(kinds.join() === 'original,second,poles,elsewhere', 'the original and three others');
   const lines = kind => page.evaluate(k => routeOf(k).cables.map(c => c.line), kind).then(all => all.map(l => l.map(xy)));
   const all = {}; for (const kind of kinds) all[kind] = await lines(kind);
   const near = (l, [x, y]) => l.some((p, i) => { if (!i) return false; const a = l[i - 1], d = [p[0] - a[0], p[1] - a[1]], q = d[0] ** 2 + d[1] ** 2, t = q ? Math.max(0, Math.min(1, ((x - a[0]) * d[0] + (y - a[1]) * d[1]) / q)) : 0; return Math.hypot(a[0] + d[0] * t - x, a[1] + d[1] * t - y) < 1; });
@@ -69,7 +69,7 @@ function kml(b64) {
   const info = await page.evaluate(() => Object.fromEntries(routes.answer.projects.map(p => [p.kind, {bare: p.bare_m, shared: p.shared}])));
   check(kinds.every(k => info[k].bare >= info.poles.bare), `"more poles" leaves the least cable without support (${Math.round(info.poles.bare)} m; original ${Math.round(info.original.bare)} m)`);
   check(info.elsewhere.shared < .5, `"other streets" leaves the original's (${Math.round(info.elsewhere.shared * 100)}% shared)`);
-  check(/já é o caminho mais curto/.test(await page.textContent('[data-kind=shortest] small')), 'a straight original is said to be the shortest already');
+  check(/não achou caminho mais curto/.test(await page.textContent('[data-kind=second] small')), 'when nothing is shorter than the original, no project says it is');
   if (shots) await page.screenshot({path: shots + '/project.png'});
 
   // Choosing, on the list and on the map.
@@ -100,7 +100,11 @@ function kml(b64) {
   let file = await exported(() => page.click('.route.open [data-do=export]')), text = kml(file.b64);
   check(file.name === 'Bairro - Mais postes.kmz' && /<name>Cabos<\/name>/.test(text) && /<name>Postes usados<\/name>/.test(text) && /<name>RAMAL<\/name>/.test(text), 'one project to a KMZ, with cables and poles');
   file = await exported(() => page.click('#project-all')); text = kml(file.b64);
-  check(['Original', 'Mais curta', 'Mais postes', 'Por outras ruas'].every(n => text.includes(`<name>${n}</name>`)), 'all of them to one KMZ, each in its folder');
+  check(['Original', 'Segunda mais curta', 'Mais postes', 'Por outras ruas'].every(n => text.includes(`<name>${n}</name>`)), 'all of them to one KMZ, each in its folder');
+
+  // An original with cable to spare: the shortest is really shorter.
+  const spare = await page.evaluate(async l => (await api('project/solve', l)).projects.map(p => [p.kind, Math.round(p.length_m)]), {names: ['BACKBONE', 'RAMAL'], poles: [], stops: [], lines: [[at(0, 0), at(500, 0)], [at(100, 0), at(100, 100), at(300, 100), at(300, 400)]]});
+  check(spare[1][0] === 'shortest' && Math.abs(spare[0][1] - 1100) < 3 && Math.abs(spare[1][1] - 900) < 3, 'the shortest has less cable than the original: ' + spare.map(p => p.join(' ')).join(', '));
 
   // On to Poles.
   const wanted = await lines('poles');

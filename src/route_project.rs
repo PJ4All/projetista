@@ -25,7 +25,8 @@ pub struct Wish {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Project {
-    /// `original`, `shortest`, `poles` or `elsewhere`.
+    /// `original`, `shortest` (or `second`, when the original is the shortest), `poles` or
+    /// `elsewhere`.
     pub kind: &'static str,
     pub cables: Vec<Solved>,
     pub issues: Vec<Issue>,
@@ -122,6 +123,7 @@ pub fn solve(wish: &Wish, streets: &Streets, zone: u8, south: bool) -> Answer {
                         pole_project::solve(&request(&plan.lines, true), streets, zone, south);
                     let kind = match plan.aim {
                         Aim::Shortest => "shortest",
+                        Aim::Second => "second",
                         Aim::Poles => "poles",
                         Aim::Elsewhere => "elsewhere",
                     };

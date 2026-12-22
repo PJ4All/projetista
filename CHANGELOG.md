@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+
+### Fixed
+- In project mode, *Shortest* could have more cable than the original. It was made to be different from the original, and branches could only leave their cable where they were drawn. Now it is the least cable the app finds: a branch may leave its cable where that is closest, and it never has more cable than the original. Branches at a splice box of the file stay there when the points are kept.
+- When nothing is shorter than the original, that project is called *Second shortest*.
+
 ## 0.7.0
 
 ### Added

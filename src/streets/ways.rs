@@ -8,6 +8,10 @@ use std::collections::HashSet;
 /// Turning a corner costs as much as this many metres: it takes a stronger pole, and without it a
 /// grid of streets gives staircases.
 const TURN_M: f64 = 25.0;
+/// When only the length counts, a corner just settles ties between ways as long.
+const TIE_M: f64 = 0.2;
+/// Less than this is no saving, in metres.
+const SAVING_M: f64 = 5.0;
 /// Cable without poles is this much worse than cable with them.
 const BARE_COST: f64 = 3.0;
 /// A pole this close serves a place of the street, in metres.
@@ -24,8 +28,10 @@ const PUSHES: [f64; 6] = [1.0, 1.4, 2.0, 3.0, 5.0, 9.0];
 /// What a project looks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aim {
-    /// The least cable.
+    /// The least cable. Never more than the original.
     Shortest,
+    /// The least cable by other streets, when the original already has the least of all.
+    Second,
     /// Streets that already have poles.
     Poles,
     /// Streets the original does not use.
@@ -107,7 +113,25 @@ impl Streets {
 
         let mut traces = vec![Trace::new(&original)];
         let mut plans = Vec::new();
-        for aim in [Aim::Shortest, Aim::Poles, Aim::Elsewhere] {
+        let plain: Vec<f64> = open
+            .iter()
+            .map(|&open| if open { 1.0 } else { f64::INFINITY })
+            .collect();
+        let least = self.least(&original, &stops, &fixed, &plain);
+        let first = if total(&least) < total(&original) - SAVING_M {
+            plans.push(Plan {
+                aim: Aim::Shortest,
+                shared: traces[0].share(&least),
+                next_best: false,
+                alike: false,
+                lines: self.all_degrees(&least),
+            });
+            traces.push(Trace::new(&least));
+            None
+        } else {
+            Some(Aim::Second)
+        };
+        for aim in first.into_iter().chain([Aim::Poles, Aim::Elsewhere]) {
             // How many earlier projects use each street; the original weighs most for `Elsewhere`.
             let used: Vec<f64> = self
                 .edges
@@ -127,7 +151,7 @@ impl Streets {
                     _ if !open[at] => f64::INFINITY,
                     Aim::Poles => 1.0 + BARE_COST * self.bare(e, &served),
                     Aim::Elsewhere => 1.0 + self.bare(e, &served),
-                    Aim::Shortest => 1.0,
+                    Aim::Shortest | Aim::Second => 1.0,
                 })
                 .collect();
             let mut best: Option<(f64, bool, Vec<Vec<Point>>)> = None;
@@ -166,14 +190,155 @@ impl Streets {
                 shared: traces[0].share(&lines),
                 next_best,
                 alike: alike >= ALIKE,
-                lines: lines
-                    .iter()
-                    .map(|line| line.iter().map(|&point| self.degrees(point)).collect())
-                    .collect(),
+                lines: self.all_degrees(&lines),
             });
             traces.push(Trace::new(&lines));
         }
         plans
+    }
+
+    fn all_degrees(&self, lines: &[Vec<Point>]) -> Vec<Line> {
+        lines
+            .iter()
+            .map(|line| line.iter().map(|&point| self.degrees(point)).collect())
+            .collect()
+    }
+
+    /// The least cable that links the same places. Each stretch takes the shortest streets, and a
+    /// branch leaves its cable wherever that is closest, not only where it was drawn. Nothing gets
+    /// longer than in the original.
+    fn least(
+        &self,
+        original: &[Vec<Point>],
+        stops: &[Point],
+        fixed: &[Vec<f64>],
+        plain: &[f64],
+    ) -> Vec<Vec<Point>> {
+        let tees = loose_branches(original, stops);
+        let shorter = |line: &[Point], places: &[f64]| {
+            let mut out: Vec<Point> = Vec::new();
+            for pair in places.windows(2) {
+                let old = stretch(line, pair[0], pair[1]);
+                let way = self
+                    .cheapest(old[0], old[old.len() - 1], plain, TIE_M)
+                    .filter(|way| span(way) < pair[1] - pair[0] - 0.01);
+                out.extend(way.unwrap_or(old));
+            }
+            tidy(out)
+        };
+        let route = |places: &[Vec<f64>]| -> Vec<Vec<Point>> {
+            original
+                .iter()
+                .zip(places)
+                .map(|(line, places)| shorter(line, places))
+                .collect()
+        };
+        // The main cables may also go another way when no branch holds them. That can cost the
+        // branches more than it saves, so both are worked out.
+        let free: Vec<Vec<f64>> = original
+            .iter()
+            .enumerate()
+            .map(|(host, line)| {
+                // A place is let go only when every cable that ends there can leave elsewhere.
+                let stays = |place: Point| {
+                    original.iter().enumerate().any(|(other, line)| {
+                        let ends = [(line.first(), false), (line.last(), true)];
+                        other != host
+                            && ends.into_iter().any(|(end, at_end)| {
+                                end.is_some_and(|&end| distance(end, place) < JOIN_M)
+                                    && !tees.iter().any(|tee| {
+                                        tee.branch == other
+                                            && tee.host == host
+                                            && tee.at_end == at_end
+                                    })
+                            })
+                    })
+                };
+                let left: Vec<Point> = tees
+                    .iter()
+                    .filter(|tee| tee.host == host && !stays(tee.place))
+                    .map(|tee| tee.place)
+                    .collect();
+                let mut places = fixed[host].clone();
+                let end = span(line);
+                places.retain(|&along| {
+                    along == 0.0
+                        || along == end
+                        || left
+                            .iter()
+                            .all(|&tee| distance(tee, point_at(line, along)) > JOIN_M)
+                });
+                places
+            })
+            .collect();
+        // The first keeps every branch where it was drawn, and always holds.
+        let kept = route(fixed);
+        let mut best = original.to_vec();
+        if total(&kept) < total(&best) {
+            best = kept.clone();
+        }
+        let groups = networks(original);
+        for mut lines in [kept, route(&free)] {
+            let mut joined = true;
+            // Hosts come before their branches, so each branch meets its cable where it now is.
+            for tee in &tees {
+                match self.closest_branch(&lines[tee.branch], tee, &lines[tee.host], plain) {
+                    Some(line) => lines[tee.branch] = line,
+                    None => joined = false,
+                }
+            }
+            if joined && total(&lines) < total(&best) - 0.01 && networks(&lines) == groups {
+                best = lines;
+            }
+        }
+        best
+    }
+
+    /// A branch from the place of its cable that is closest along the streets. `None` when it can no
+    /// longer reach the cable.
+    fn closest_branch(
+        &self,
+        branch: &[Point],
+        tee: &Tee,
+        host: &[Point],
+        plain: &[f64],
+    ) -> Option<Vec<Point>> {
+        let mut line = branch.to_vec();
+        if tee.at_end {
+            line.reverse();
+        }
+        let length = span(&line);
+        let held = tee.held.min(length);
+        let from = point_at(&line, held);
+        let old = on_line(line[0], host).0 < JOIN_M;
+        let limit = if old { held } else { held * 2.5 + 600.0 };
+        let mut best: Option<(f64, Vec<Point>)> = old.then(|| (held, stretch(&line, 0.0, held)));
+        if let Some(spot) = self.spots(from, REACH_M).first() {
+            let ways = self.ways_from(spot, limit);
+            let near = Trace::new(std::slice::from_ref(&host.to_vec()));
+            let mut nodes: Vec<(f64, usize)> = ways
+                .iter()
+                .filter(|(node, _)| near.near(self.nodes[**node]))
+                .filter(|(node, _)| on_line(self.nodes[**node], host).0 < 0.5)
+                .map(|(&node, way)| (way.0, node))
+                .collect();
+            nodes.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            if let Some(&(_, node)) = nodes.first()
+                && let Some(way) = self.cheapest(self.nodes[node], from, plain, TIE_M)
+                && best
+                    .as_ref()
+                    .is_none_or(|known| span(&way) < known.0 - 0.01)
+            {
+                best = Some((span(&way), way));
+            }
+        }
+        let mut out = best?.1;
+        out.extend(stretch(&line, held, length));
+        let mut out = tidy(out);
+        if tee.at_end {
+            out.reverse();
+        }
+        Some(out)
     }
 
     /// The share of a street with no pole beside it.
@@ -198,7 +363,7 @@ impl Streets {
             let (from, to) = (old[0], old[old.len() - 1]);
             let length = pair[1] - pair[0];
             let way = self
-                .cheapest(from, to, cost)
+                .cheapest(from, to, cost, TURN_M)
                 .filter(|way| span(way) <= (length * 2.5).max(length + 600.0));
             out.extend(way.unwrap_or(old));
         }
@@ -207,7 +372,7 @@ impl Streets {
 
     /// The cheapest way between two places. The search goes over directed streets, not crossings,
     /// so that turns can cost.
-    fn cheapest(&self, from: Point, to: Point, cost: &[f64]) -> Option<Vec<Point>> {
+    fn cheapest(&self, from: Point, to: Point, cost: &[f64], turn_m: f64) -> Option<Vec<Point>> {
         let start = *self.spots(from, REACH_M).first()?;
         let end = *self.spots(to, REACH_M).first()?;
         if start.edge == end.edge {
@@ -233,7 +398,7 @@ impl Streets {
             let (a, b) = (heading(a), heading(b));
             // About 35 degrees.
             if a[0] * b[0] + a[1] * b[1] < 0.82 {
-                TURN_M
+                turn_m
             } else {
                 0.0
             }
@@ -315,6 +480,111 @@ impl Streets {
         way.reverse();
         Some(way)
     }
+}
+
+fn total(lines: &[Vec<Point>]) -> f64 {
+    lines.iter().map(|line| span(line)).sum()
+}
+
+/// Which cables hang together: for each, the first cable of its network.
+fn networks(lines: &[Vec<Point>]) -> Vec<usize> {
+    let mut group: Vec<usize> = (0..lines.len()).collect();
+    for (n, line) in lines.iter().enumerate() {
+        for end in [line.first(), line.last()].into_iter().flatten() {
+            for host in 0..lines.len() {
+                if host != n && group[host] != group[n] && along_line(*end, &lines[host]).0 < JOIN_M
+                {
+                    let (keep, gone) = (group[n].min(group[host]), group[n].max(group[host]));
+                    group
+                        .iter_mut()
+                        .filter(|g| **g == gone)
+                        .for_each(|g| *g = keep);
+                }
+            }
+        }
+    }
+    group
+}
+
+/// A cable that leaves another one along its way and goes to a place of its own.
+struct Tee {
+    branch: usize,
+    host: usize,
+    /// The branch leaves by its last point, not by its first.
+    at_end: bool,
+    place: Point,
+    /// Metres from the host to the first place the branch may not leave.
+    held: f64,
+}
+
+/// The branches that may leave their cable elsewhere, the ones of the main cables first. One with
+/// both ends on cables closes a ring, and one that leaves at a stop has its box there: they stay.
+fn loose_branches(lines: &[Vec<Point>], stops: &[Point]) -> Vec<Tee> {
+    let host_of = |branch: usize, end: Point| {
+        (0..lines.len()).find(|&host| host != branch && along_line(end, &lines[host]).0 < JOIN_M)
+    };
+    let mut tees: Vec<Tee> = Vec::new();
+    for (branch, line) in lines.iter().enumerate() {
+        let (Some(&first), Some(&last)) = (line.first(), line.last()) else {
+            continue;
+        };
+        let (host, at_end, place) = match (host_of(branch, first), host_of(branch, last)) {
+            (Some(host), None) => (host, false, first),
+            (None, Some(host)) => (host, true, last),
+            _ => continue,
+        };
+        // End to end, one goes on where the other stops: that is no branch.
+        let (_, along) = along_line(place, &lines[host]);
+        if along < JOIN_M || along > span(&lines[host]) - JOIN_M {
+            continue;
+        }
+        if stops
+            .iter()
+            .any(|&stop| distance(stop, place) < KERB_REACH_M)
+        {
+            continue;
+        }
+        let length = span(line);
+        let mut held = length;
+        let others = (0..lines.len()).filter(|&other| other != branch);
+        let ends = others.flat_map(|other| [lines[other].first(), lines[other].last()]);
+        let near = |point: Point, reach: f64| {
+            let (gap, along) = along_line(point, line);
+            (gap < reach).then_some(if at_end { length - along } else { along })
+        };
+        for along in ends
+            .flatten()
+            .filter_map(|&point| near(point, JOIN_M))
+            .chain(stops.iter().filter_map(|&stop| near(stop, KERB_REACH_M)))
+        {
+            if along > JOIN_M {
+                held = held.min(along);
+            }
+        }
+        tees.push(Tee {
+            branch,
+            host,
+            at_end,
+            place,
+            held,
+        });
+    }
+    // A host that is itself a branch moves before the ones that hang from it.
+    let hosts: HashMap<usize, usize> = tees.iter().map(|tee| (tee.branch, tee.host)).collect();
+    let depth = |mut at: usize| {
+        let mut depth = 0;
+        while let Some(&host) = hosts.get(&at) {
+            depth += 1;
+            at = host;
+            if depth > lines.len() {
+                return None; // they hang from each other
+            }
+        }
+        Some(depth)
+    };
+    tees.retain(|tee| depth(tee.branch).is_some());
+    tees.sort_by_key(|tee| depth(tee.branch));
+    tees
 }
 
 /// Metres along each cable that may not change: its ends, where another cable ends on it, and the
@@ -420,6 +690,8 @@ mod tests {
         let cable = vec![at(0.0, 0.0), at(500.0, 0.0), at(500.0, 500.0)];
         let plans = town().alternatives(std::slice::from_ref(&cable), &[], &[], area());
         assert_eq!(plans.len(), 3);
+        // Nothing is shorter than the original, so nothing says it is.
+        assert_eq!(plans[0].aim, Aim::Second);
         for plan in &plans {
             let line = &plan.lines[0];
             assert!(distance(xy(line[0]), [0.0, 0.0]) < 0.1);
@@ -478,10 +750,93 @@ mod tests {
         let stop = at(100.0, 5.0);
         for plan in town().alternatives(&cables, &[], &[stop], area()) {
             let main: Vec<Point> = plan.lines[0].iter().map(|&p| xy(p)).collect();
+            assert_ne!(plan.aim, Aim::Shortest);
             assert!(on_line([300.0, 0.0], &main).0 < 0.1, "{main:?}");
             assert!(on_line([100.0, 0.0], &main).0 < 0.1, "{main:?}");
             assert!(distance(xy(plan.lines[1][0]), [300.0, 0.0]) < 0.1);
         }
+    }
+
+    #[test]
+    fn a_branch_leaves_its_cable_where_that_takes_less_cable() {
+        // Both are the shortest between their ends, but the branch goes 200 m beside the main cable.
+        let cables = [
+            vec![at(0.0, 0.0), at(500.0, 0.0)],
+            vec![
+                at(100.0, 0.0),
+                at(100.0, 100.0),
+                at(300.0, 100.0),
+                at(300.0, 400.0),
+            ],
+        ];
+        let plan = &town().alternatives(&cables, &[], &[], area())[0];
+        assert_eq!(plan.aim, Aim::Shortest);
+        assert!((length(&plan.lines[0]) - 500.0).abs() < 0.5);
+        assert!((length(&plan.lines[1]) - 400.0).abs() < 0.5, "{plan:?}");
+        assert!(distance(xy(plan.lines[1][0]), [300.0, 0.0]) < 0.1);
+        // With a splice box where it leaves, it stays there.
+        let held = &town().alternatives(&cables, &[], &[at(100.0, 3.0)], area())[0];
+        assert_ne!(held.aim, Aim::Shortest);
+    }
+
+    #[test]
+    fn the_shortest_is_never_longer_than_the_original() {
+        // Networks at random: a main cable, branches, and branches of branches.
+        let mut seed = 7u64;
+        let mut next = |n: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let town = town();
+        let mut found = 0;
+        for _ in 0..60 {
+            let mut cables: Vec<Line> = Vec::new();
+            for n in 0..5 {
+                let mut p = if n == 0 {
+                    [0.0, 0.0]
+                } else {
+                    let host = &cables[next(n) as usize];
+                    let p = xy(host[next(host.len() as u64) as usize]);
+                    [p[0].round(), p[1].round()]
+                };
+                let mut line = vec![at(p[0], p[1])];
+                for _ in 0..2 + next(4) {
+                    let to = 100.0 * next(6) as f64;
+                    let axis = next(2) as usize;
+                    if (p[axis] - to).abs() > 1.0 {
+                        p[axis] = to;
+                        line.push(at(p[0], p[1]));
+                    }
+                }
+                if line.len() > 1 {
+                    cables.push(line);
+                } else {
+                    cables.push(vec![at(p[0], p[1]), at(p[0] + 1.0, p[1])]);
+                }
+            }
+            let before: f64 = cables.iter().map(length).sum();
+            for plan in town.alternatives(&cables, &[], &[], area()) {
+                if plan.aim == Aim::Shortest {
+                    found += 1;
+                    let after: f64 = plan.lines.iter().map(length).sum();
+                    assert!(after < before - 4.0, "{before} {after}");
+                    // What hung together still does, and each cable still gets to its own place.
+                    let flat = |lines: &[Line]| -> Vec<Vec<Point>> {
+                        lines
+                            .iter()
+                            .map(|l| l.iter().map(|&q| xy(q)).collect())
+                            .collect()
+                    };
+                    assert_eq!(networks(&flat(&cables)), networks(&flat(&plan.lines)));
+                } else {
+                    let after: f64 = plan.lines.iter().map(length).sum();
+                    assert!(plan.aim != Aim::Second || after > before - 5.1);
+                }
+            }
+        }
+        assert!(found > 30, "{found}");
     }
 
     #[test]
