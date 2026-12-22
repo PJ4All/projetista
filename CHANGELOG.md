@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+### Added
+- **Cheapest project.** An option in project mode: give the price of the cable by metre and the app looks for the way that costs the least, adding up the cable, putting it up, the fittings, the rent of the poles and new poles where there are none. Every project gets its cost, item by item, and the cheapest one is marked.
+  - A pole with several of the cables is rented once: the distributors charge each company for one place by pole (Joint Resolution ANEEL/ANATEL 4/2014).
+  - Reference prices come with the app, each with its source: average rent in Brazil (Anatel survey, 2026), Cemig, Neoenergia Elektro, the estimated cap of Law 15.570/2026, fittings and labour from a public tender, and new poles from SINAPI. All of them can be changed.
+
 ## 0.7.1
 
 ### Fixed

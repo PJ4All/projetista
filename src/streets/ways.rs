@@ -21,7 +21,7 @@ const ALIKE: f64 = 0.8;
 /// The one that looks for other streets keeps at most this share of the original's.
 const APART: f64 = 0.3;
 /// Cables this close are on the same street: the two sides of an avenue are one way.
-const TRACE_M: f64 = 10.0;
+pub(super) const TRACE_M: f64 = 10.0;
 /// How much worse the streets of the earlier projects are made, until the way changes.
 const PUSHES: [f64; 6] = [1.0, 1.4, 2.0, 3.0, 5.0, 9.0];
 
@@ -51,10 +51,10 @@ pub struct Plan {
 }
 
 /// The places some cables go through, in squares of `TRACE_M`.
-struct Trace(HashSet<(i64, i64)>);
+pub(super) struct Trace(pub(super) HashSet<(i64, i64)>);
 
 impl Trace {
-    fn new(lines: &[Vec<Point>]) -> Self {
+    pub(super) fn new(lines: &[Vec<Point>]) -> Self {
         let mut squares = HashSet::new();
         for line in lines {
             for (point, _) in sampled(line, TRACE_M / 2.0) {
@@ -63,7 +63,7 @@ impl Trace {
         }
         Trace(squares)
     }
-    fn near(&self, point: Point) -> bool {
+    pub(super) fn near(&self, point: Point) -> bool {
         around(square(point, TRACE_M)).any(|cell| self.0.contains(&cell))
     }
     /// The share of some cables that goes where these ones go.
@@ -95,17 +95,7 @@ impl Streets {
         let original: Vec<Vec<Point>> = cables.iter().map(|line| self.metres(line)).collect();
         let stops: Vec<Point> = stops.iter().map(|&(x, y)| self.project(x, y)).collect();
         let fixed = fixed_places(&original, &stops);
-        let (low, high) = (
-            self.project(area[0], area[1]),
-            self.project(area[2], area[3]),
-        );
-        let inside =
-            |p: Point| (low[0]..=high[0]).contains(&p[0]) && (low[1]..=high[1]).contains(&p[1]);
-        let open: Vec<bool> = self
-            .edges
-            .iter()
-            .map(|e| inside(self.nodes[e.from]) && inside(self.nodes[e.to]))
-            .collect();
+        let open = self.open(area);
         let served: HashSet<(i64, i64)> = poles
             .iter()
             .map(|&(x, y)| square(self.project(x, y), SERVES_M))
@@ -197,7 +187,29 @@ impl Streets {
         plans
     }
 
-    fn all_degrees(&self, lines: &[Vec<Point>]) -> Vec<Line> {
+    /// The share of `lines` that goes where `known` goes, from 0 to 1.
+    pub fn share(&self, known: &[Line], lines: &[Line]) -> f64 {
+        let metres = |lines: &[Line]| -> Vec<Vec<Point>> {
+            lines.iter().map(|line| self.metres(line)).collect()
+        };
+        Trace::new(&metres(known)).share(&metres(lines))
+    }
+
+    /// The streets inside `area`, where the poles are known.
+    pub(super) fn open(&self, area: [f64; 4]) -> Vec<bool> {
+        let (low, high) = (
+            self.project(area[0], area[1]),
+            self.project(area[2], area[3]),
+        );
+        let inside =
+            |p: Point| (low[0]..=high[0]).contains(&p[0]) && (low[1]..=high[1]).contains(&p[1]);
+        self.edges
+            .iter()
+            .map(|e| inside(self.nodes[e.from]) && inside(self.nodes[e.to]))
+            .collect()
+    }
+
+    pub(super) fn all_degrees(&self, lines: &[Vec<Point>]) -> Vec<Line> {
         lines
             .iter()
             .map(|line| line.iter().map(|&point| self.degrees(point)).collect())
@@ -235,42 +247,7 @@ impl Streets {
         };
         // The main cables may also go another way when no branch holds them. That can cost the
         // branches more than it saves, so both are worked out.
-        let free: Vec<Vec<f64>> = original
-            .iter()
-            .enumerate()
-            .map(|(host, line)| {
-                // A place is let go only when every cable that ends there can leave elsewhere.
-                let stays = |place: Point| {
-                    original.iter().enumerate().any(|(other, line)| {
-                        let ends = [(line.first(), false), (line.last(), true)];
-                        other != host
-                            && ends.into_iter().any(|(end, at_end)| {
-                                end.is_some_and(|&end| distance(end, place) < JOIN_M)
-                                    && !tees.iter().any(|tee| {
-                                        tee.branch == other
-                                            && tee.host == host
-                                            && tee.at_end == at_end
-                                    })
-                            })
-                    })
-                };
-                let left: Vec<Point> = tees
-                    .iter()
-                    .filter(|tee| tee.host == host && !stays(tee.place))
-                    .map(|tee| tee.place)
-                    .collect();
-                let mut places = fixed[host].clone();
-                let end = span(line);
-                places.retain(|&along| {
-                    along == 0.0
-                        || along == end
-                        || left
-                            .iter()
-                            .all(|&tee| distance(tee, point_at(line, along)) > JOIN_M)
-                });
-                places
-            })
-            .collect();
+        let free = freed_places(original, fixed, &tees);
         // The first keeps every branch where it was drawn, and always holds.
         let kept = route(fixed);
         let mut best = original.to_vec();
@@ -287,7 +264,7 @@ impl Streets {
                     None => joined = false,
                 }
             }
-            if joined && total(&lines) < total(&best) - 0.01 && networks(&lines) == groups {
+            if joined && total(&lines) < total(&best) - 0.01 && still_together(&groups, &lines) {
                 best = lines;
             }
         }
@@ -372,7 +349,13 @@ impl Streets {
 
     /// The cheapest way between two places. The search goes over directed streets, not crossings,
     /// so that turns can cost.
-    fn cheapest(&self, from: Point, to: Point, cost: &[f64], turn_m: f64) -> Option<Vec<Point>> {
+    pub(super) fn cheapest(
+        &self,
+        from: Point,
+        to: Point,
+        cost: &[f64],
+        turn_m: f64,
+    ) -> Option<Vec<Point>> {
         let start = *self.spots(from, REACH_M).first()?;
         let end = *self.spots(to, REACH_M).first()?;
         if start.edge == end.edge {
@@ -487,7 +470,7 @@ fn total(lines: &[Vec<Point>]) -> f64 {
 }
 
 /// Which cables hang together: for each, the first cable of its network.
-fn networks(lines: &[Vec<Point>]) -> Vec<usize> {
+pub(super) fn networks(lines: &[Vec<Point>]) -> Vec<usize> {
     let mut group: Vec<usize> = (0..lines.len()).collect();
     for (n, line) in lines.iter().enumerate() {
         for end in [line.first(), line.last()].into_iter().flatten() {
@@ -506,12 +489,18 @@ fn networks(lines: &[Vec<Point>]) -> Vec<usize> {
     group
 }
 
+/// Whether what hung together in `groups` still does. Others may have come to touch.
+pub(super) fn still_together(groups: &[usize], lines: &[Vec<Point>]) -> bool {
+    let now = networks(lines);
+    groups.iter().enumerate().all(|(n, &g)| now[n] == now[g])
+}
+
 /// A cable that leaves another one along its way and goes to a place of its own.
-struct Tee {
-    branch: usize,
-    host: usize,
+pub(super) struct Tee {
+    pub(super) branch: usize,
+    pub(super) host: usize,
     /// The branch leaves by its last point, not by its first.
-    at_end: bool,
+    pub(super) at_end: bool,
     place: Point,
     /// Metres from the host to the first place the branch may not leave.
     held: f64,
@@ -519,7 +508,7 @@ struct Tee {
 
 /// The branches that may leave their cable elsewhere, the ones of the main cables first. One with
 /// both ends on cables closes a ring, and one that leaves at a stop has its box there: they stay.
-fn loose_branches(lines: &[Vec<Point>], stops: &[Point]) -> Vec<Tee> {
+pub(super) fn loose_branches(lines: &[Vec<Point>], stops: &[Point]) -> Vec<Tee> {
     let host_of = |branch: usize, end: Point| {
         (0..lines.len()).find(|&host| host != branch && along_line(end, &lines[host]).0 < JOIN_M)
     };
@@ -587,9 +576,51 @@ fn loose_branches(lines: &[Vec<Point>], stops: &[Point]) -> Vec<Tee> {
     tees
 }
 
+/// The same places, without the ones that are there only for branches that can leave elsewhere.
+pub(super) fn freed_places(
+    original: &[Vec<Point>],
+    fixed: &[Vec<f64>],
+    tees: &[Tee],
+) -> Vec<Vec<f64>> {
+    original
+        .iter()
+        .enumerate()
+        .map(|(host, line)| {
+            // A place is let go only when every cable that ends there can leave elsewhere.
+            let stays = |place: Point| {
+                original.iter().enumerate().any(|(other, line)| {
+                    let ends = [(line.first(), false), (line.last(), true)];
+                    other != host
+                        && ends.into_iter().any(|(end, at_end)| {
+                            end.is_some_and(|&end| distance(end, place) < JOIN_M)
+                                && !tees.iter().any(|tee| {
+                                    tee.branch == other && tee.host == host && tee.at_end == at_end
+                                })
+                        })
+                })
+            };
+            let left: Vec<Point> = tees
+                .iter()
+                .filter(|tee| tee.host == host && !stays(tee.place))
+                .map(|tee| tee.place)
+                .collect();
+            let mut places = fixed[host].clone();
+            let end = span(line);
+            places.retain(|&along| {
+                along == 0.0
+                    || along == end
+                    || left
+                        .iter()
+                        .all(|&tee| distance(tee, point_at(line, along)) > JOIN_M)
+            });
+            places
+        })
+        .collect()
+}
+
 /// Metres along each cable that may not change: its ends, where another cable ends on it, and the
 /// stops beside it.
-fn fixed_places(lines: &[Vec<Point>], stops: &[Point]) -> Vec<Vec<f64>> {
+pub(super) fn fixed_places(lines: &[Vec<Point>], stops: &[Point]) -> Vec<Vec<f64>> {
     let mut places: Vec<Vec<f64>> = lines.iter().map(|line| vec![0.0, span(line)]).collect();
     for (host, line) in lines.iter().enumerate() {
         for (other, branch) in lines.iter().enumerate() {
@@ -623,12 +654,12 @@ fn fixed_places(lines: &[Vec<Point>], stops: &[Point]) -> Vec<Vec<f64>> {
     places
 }
 
-fn span(line: &[Point]) -> f64 {
+pub(super) fn span(line: &[Point]) -> f64 {
     line.windows(2).map(|pair| distance(pair[0], pair[1])).sum()
 }
 
 /// The part of a line between two distances along it.
-fn stretch(line: &[Point], from: f64, to: f64) -> Vec<Point> {
+pub(super) fn stretch(line: &[Point], from: f64, to: f64) -> Vec<Point> {
     let mut out = vec![point_at(line, from)];
     let mut at = 0.0;
     for pair in line.windows(2) {
@@ -641,30 +672,30 @@ fn stretch(line: &[Point], from: f64, to: f64) -> Vec<Point> {
     out
 }
 
-fn square(point: Point, side: f64) -> (i64, i64) {
+pub(super) fn square(point: Point, side: f64) -> (i64, i64) {
     (
         (point[0] / side).floor() as i64,
         (point[1] / side).floor() as i64,
     )
 }
-fn around((x, y): (i64, i64)) -> impl Iterator<Item = (i64, i64)> {
+pub(super) fn around((x, y): (i64, i64)) -> impl Iterator<Item = (i64, i64)> {
     (-1..=1).flat_map(move |dx| (-1..=1).map(move |dy| (x + dx, y + dy)))
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn at(x: f64, y: f64) -> (f64, f64) {
+    pub fn at(x: f64, y: f64) -> (f64, f64) {
         let (lat, lon) = geo::utm_to_geo_el(500_000.0 + x, 7_700_000.0 + y, 23, true, GRS80);
         (lon, lat)
     }
-    fn xy(p: (f64, f64)) -> Point {
+    pub fn xy(p: (f64, f64)) -> Point {
         let (e, n) = geo::geo_to_utm_el(p.1, p.0, 23, true, GRS80);
         [e - 500_000.0, n - 7_700_000.0]
     }
     /// A town of 6 by 6 crossings, 100 m apart.
-    fn town() -> Streets {
+    pub fn town() -> Streets {
         let mut lines = Vec::new();
         for i in 0..6 {
             let i = f64::from(i) * 100.0;
@@ -673,7 +704,7 @@ mod tests {
         }
         Streets::new(&lines, 23, true)
     }
-    fn area() -> [f64; 4] {
+    pub fn area() -> [f64; 4] {
         let (a, b) = (at(-50.0, -50.0), at(550.0, 550.0));
         [a.0, a.1, b.0, b.1]
     }

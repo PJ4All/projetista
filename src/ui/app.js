@@ -1573,14 +1573,14 @@ $$('#settings .switch input').forEach(el => el.onchange = () => setSetting(el.id
 $$('#settings .seg button').forEach(b => { b.setAttribute('role', 'radio'); b.onclick = () => setSetting(b.parentElement.id.slice(4), b.dataset.v); });
 $('#set-clear').onclick = async () => {
   await poleForget();
-  ['recent', 'files'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
+  ['recent', 'files', 'prices'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
   $$('.drop').forEach(d => d._recent && d._recent());
   paintSettings(); toast(t('set.cleared'));
 };
 $('#set-reset').onclick = async () => {
   if (!confirm(t('set.reset_confirm'))) return;
   await poleForget();
-  ['settings', 'recent', 'files', 'layers_collapsed'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
+  ['settings', 'recent', 'files', 'prices', 'layers_collapsed'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
   location.reload();
 };
 const settingsOpen = () => document.documentElement.classList.contains('settings-open');

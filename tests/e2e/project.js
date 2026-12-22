@@ -106,6 +106,37 @@ function kml(b64) {
   const spare = await page.evaluate(async l => (await api('project/solve', l)).projects.map(p => [p.kind, Math.round(p.length_m)]), {names: ['BACKBONE', 'RAMAL'], poles: [], stops: [], lines: [[at(0, 0), at(500, 0)], [at(100, 0), at(100, 100), at(300, 100), at(300, 400)]]});
   check(spare[1][0] === 'shortest' && Math.abs(spare[0][1] - 1100) < 3 && Math.abs(spare[1][1] - 900) < 3, 'the shortest has less cable than the original: ' + spare.map(p => p.join(' ')).join(', '));
 
+  // The cheapest: only when it is asked for, and never dearer than any other.
+  check(!await page.$('.route-cost') && !await page.isVisible('#project-price-form'), 'no costs until they are asked for');
+  await page.click('.route-price .switch');
+  check(await page.isVisible('#price-status .info') && !await page.$('.route-cost'), 'it asks for the price of the cable');
+  check(await page.inputValue('#price-rent-of') === 'cemig', 'in Minas Gerais the rent starts with the one of Cemig');
+  const priced = async act => { const n = await page.evaluate(() => routes.ask); await act(); await page.waitForFunction(n => routes.ask > n && !routes.working, n); return page.evaluate(() => routes.answer.projects); };
+  const type = (id, text) => priced(async () => { await page.fill(id, text); await page.press(id, 'Enter'); });
+  let found = await type('#price-cable', '5,50');
+  const total = p => p.cost.total, close = (a, b) => Math.abs(a - b) < .01;
+  check(found.filter(p => p.cheapest).length === 1 && found.every(p => total(p) >= total(found.find(q => q.cheapest)) - .01), 'one is the cheapest: ' + found.map(p => `${p.kind} ${Math.round(total(p))}`).join(', '));
+  check(found.every(p => close(p.cost.cable, p.length_m * 5.5) && close(p.cost.launch, p.length_m * 2.7) && close(p.cost.rent_month, p.poles * 10.89) && close(p.cost.rent, p.cost.rent_month * 60)
+    && close(p.cost.fittings, (p.poles + p.cost.new_poles) * 65.9) && close(p.cost.new_poles_cost, p.cost.new_poles * 1850) && close(total(p), p.cost.cable + p.cost.launch + p.cost.fittings + p.cost.new_poles_cost + p.cost.rent)), 'each sum is right, item by item');
+  check(found[0].cost.new_poles > 0, 'cable without poles pays for new ones: ' + found[0].cost.new_poles);
+  const winner = found.find(p => p.cheapest).kind;
+  check(await page.getAttribute('.route.open', 'data-kind') === winner && await page.isVisible(`[data-kind=${winner}] .route-cost.best`), 'the cheapest is the one shown');
+  check(await page.getAttribute('.route', 'data-kind') === winner, 'and it comes first');
+  await page.click('.route.open [data-bill] summary');
+  check(/Total em 60 meses/.test(await page.textContent('.route-bill')), 'the sum can be seen');
+  if (shots) await page.screenshot({path: shots + '/cheapest.png'});
+  found = await priced(() => page.selectOption('#price-rent-of', 'law'));
+  check(close(found[0].cost.rent_month, found[0].poles * 5.84), 'the rent can be changed');
+  await page.click('#price-more summary');
+  found = await type('#price-new_pole', '1.000,00');
+  check(close(found[0].cost.new_poles_cost, found[0].cost.new_poles * 1000), 'and the other prices too');
+  check(await page.evaluate(() => [readPrice('1.234,50'), readPrice('1234.5'), readPrice('R$ 5'), readPrice('1.850'), readPrice('x')].join()) === '1234.5,1234.5,5,1850,0', 'prices are read the way they are written');
+  found = await priced(() => page.click('#price-reset'));
+  check(close(found[0].cost.rent_month, found[0].poles * 10.89), 'and go back to the reference');
+  await page.click('.route-price .switch'); await page.waitForFunction(() => !routes.working && !routes.answer.projects.some(p => p.cost));
+  check(!await page.$('.route-cost'), 'turned off, the costs go away');
+  await page.click('[data-kind=poles] .route-main');
+
   // On to Poles.
   const wanted = await lines('poles');
   await page.click('.route.open [data-do=edit]'); await page.waitForFunction(() => pole.solved && !pole.working);
@@ -114,7 +145,7 @@ function kml(b64) {
   await page.click('button[data-t=project]');
   await page.click('#project-new');
   check(await page.isVisible('#project-drop') && !await page.isVisible('#project-work'), 'another file can be opened');
-  const missing = await page.evaluate(() => { const keys = o => Object.keys(o).filter(k => /^(project|nav|kind|set)\./.test(k)); return keys(I18N.en).filter(k => !(k in I18N.pt)).concat(keys(I18N.pt).filter(k => !(k in I18N.en))); });
+  const missing = await page.evaluate(() => { const keys = o => Object.keys(o).filter(k => /^(project|price|nav|kind|set)\./.test(k)); return keys(I18N.en).filter(k => !(k in I18N.pt)).concat(keys(I18N.pt).filter(k => !(k in I18N.en))); });
   check(!missing.length, 'every text is in both languages ' + missing.join());
   check(!errors.length, 'no console errors ' + errors.join(' | '));
   await b.close(); streets.close();

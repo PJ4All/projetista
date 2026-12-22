@@ -4,7 +4,9 @@
 
 use crate::geo;
 use crate::pole_project::{self, Cable, InPole, Issue, Moved, Request, Solved};
-use crate::streets::{Aim, Streets};
+use crate::poles::SPAN_M;
+use crate::route_cost::{Cost, Price};
+use crate::streets::{Aim, Streets, Worth};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -21,12 +23,14 @@ pub struct Wish {
     pub poles: Vec<InPole>,
     /// Places every project must go through, such as splice boxes.
     pub stops: Vec<(f64, f64)>,
+    /// With prices, each project gets its cost and the cheapest way is looked for too.
+    pub price: Option<Price>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Project {
-    /// `original`, `shortest` (or `second`, when the original is the shortest), `poles` or
-    /// `elsewhere`.
+    /// `original`, `shortest` (or `second`, when the original is the shortest), `poles`,
+    /// `elsewhere` or `cheapest`.
     pub kind: &'static str,
     pub cables: Vec<Solved>,
     pub issues: Vec<Issue>,
@@ -38,6 +42,9 @@ pub struct Project {
     pub shared: f64,
     pub next_best: bool,
     pub alike: bool,
+    pub cost: Option<Cost>,
+    /// The one that costs the least of all.
+    pub cheapest: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -143,11 +150,74 @@ pub fn solve(wish: &Wish, streets: &Streets, zone: u8, south: bool) -> Answer {
     let moved = first.moved.clone();
     let mut projects = vec![project("original", first)];
     projects.extend(others);
+    if let Some(price) = wish.price.map(Price::sound) {
+        let known: HashMap<&str, &InPole> = wish.poles.iter().map(|p| (p.id.as_str(), p)).collect();
+        for project in &mut projects {
+            project.cost = Some(price.of(&project.cables, &project.issues, &known));
+        }
+        let worth = worth(&price, &projects[0]);
+        let ways = streets.thrifty(&lines, &places, &wish.stops, area(&wish.lines), worth);
+        let tried: Vec<Project> = std::thread::scope(|scope| {
+            let runs: Vec<_> = ways
+                .iter()
+                .map(|lines| {
+                    scope.spawn(|| {
+                        let found =
+                            pole_project::solve(&request(lines, true), streets, zone, south);
+                        let mut project = project("cheapest", found);
+                        project.cost = Some(price.of(&project.cables, &project.issues, &known));
+                        project.shared = streets.share(&projects[0].lines(), lines);
+                        project
+                    })
+                })
+                .collect();
+            runs.into_iter()
+                .map(|run| run.join().expect("a project was worked out"))
+                .collect()
+        });
+        // The search goes by the metre; what counts is the exact sum. It gets a place of its own
+        // only when it is really cheaper than the others.
+        let total = |project: &Project| project.cost.as_ref().map_or(f64::INFINITY, |c| c.total);
+        let least = projects.iter().map(total).fold(f64::INFINITY, f64::min);
+        let best = tried
+            .into_iter()
+            .min_by(|a, b| total(a).total_cmp(&total(b)))
+            .filter(|project| total(project) < least - (least * 0.001).max(1.0));
+        if let Some(best) = best {
+            projects.insert(1, best);
+        }
+        let cheapest = (0..projects.len())
+            .min_by(|&a, &b| total(&projects[a]).total_cmp(&total(&projects[b])));
+        if let Some(at) = cheapest {
+            projects[at].cheapest = true;
+        }
+    }
     Answer {
         names,
         drawn,
         projects,
         moved,
+    }
+}
+
+impl Project {
+    fn lines(&self) -> Vec<Line> {
+        self.cables.iter().map(|cable| cable.line.clone()).collect()
+    }
+}
+
+/// What a metre costs on each kind of street, by how far apart the poles of the original are.
+fn worth(price: &Price, original: &Project) -> Worth {
+    let apart = (original.length_m - original.bare_m) / original.poles.max(1) as f64;
+    let apart = if original.poles > 0 {
+        apart.clamp(15.0, SPAN_M)
+    } else {
+        30.0
+    };
+    Worth {
+        cable: price.cable + price.launch,
+        served: (price.fittings + price.rent * price.months) / apart,
+        bare: (price.fittings + price.new_pole) / SPAN_M,
     }
 }
 
@@ -162,6 +232,8 @@ fn project(kind: &'static str, found: pole_project::Answer) -> Project {
         shared: 1.0,
         next_best: false,
         alike: false,
+        cost: None,
+        cheapest: false,
         issues: found.issues,
         cables: found.cables,
     }

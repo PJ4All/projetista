@@ -559,7 +559,36 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
 #project-work{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
 #project-start.loading .drop{opacity:.5;pointer-events:none}
 #project-map.over{cursor:pointer}
-#project-list{flex:1;min-height:0;overflow:auto;padding:4px var(--gap) 10px;display:flex;flex-direction:column;gap:8px}
+.route-scroll{flex:1;min-height:0;overflow:auto;padding:0 var(--gap) 10px}
+#project-list{display:flex;flex-direction:column;gap:8px}
+#project-list.working{opacity:.55;transition:opacity .15s .15s}
+.route-price{margin:0 0 10px;border-bottom:1px solid var(--line)}
+.route-price .opt{border-bottom:0}
+#project-price-form{padding:0 0 12px}
+.price-row{display:flex;align-items:center;gap:10px;margin:0 0 6px;font-size:12.5px}
+.price-row label{flex:1;min-width:0;color:var(--text-2)}
+.price-row select{flex:0 0 214px;width:214px;height:32px;font-size:12.5px}
+.money{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.money i{font-style:normal;font-size:12px;color:var(--muted);white-space:nowrap}
+.money i:last-child{width:52px}
+.money input{width:84px;height:32px;text-align:right;font-variant-numeric:tabular-nums}
+.price-from{margin:0 0 8px;font-size:11.5px;line-height:1.45;color:var(--muted)}
+.price-from a{color:var(--text-2)}
+#project-price-form summary{cursor:pointer;font-size:12.5px;font-weight:550;color:var(--text-2);padding:2px 0}
+#project-price-form details[open] summary{margin-bottom:8px}
+.linkbtn{all:unset;cursor:pointer;font-size:12px;color:var(--acc-ink);padding:5px 0}
+.linkbtn:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:4px}
+.route-top .tag{font-size:11px;font-weight:600;color:var(--ok);border:1px solid currentColor;border-radius:20px;padding:1px 8px;white-space:nowrap}
+.route-cost{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;margin-top:10px;padding-top:9px;border-top:1px solid var(--line)}
+.route-cost b{font-size:16px;font-weight:650;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.route-cost.best b{color:var(--ok)}
+.route-cost small{margin:0!important;flex:1 0 100%}
+.route-cost em{font-style:normal;font-size:12px;font-weight:550;color:var(--muted)}
+.route-cost.best em{color:var(--ok)}
+.route-bill{width:100%;border-collapse:collapse;font-size:12px;margin:2px 0 8px}
+.route-bill td{padding:3px 0;color:var(--text-2);border:0}
+.route-bill td:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.route-bill tr.sum td{border-top:1px solid var(--line);color:var(--text);font-weight:600}
 .route{border:1px solid var(--line);border-radius:12px;flex:0 0 auto;transition:border-color .15s}
 .route:hover{border-color:var(--line-2)}
 .route.open{border-color:var(--c);box-shadow:inset 0 0 0 1px var(--c)}
@@ -822,7 +851,22 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
         <input type="text" id="project-title" data-i18n-title="poles.rename" spellcheck="false">
         <button class="iconbtn" id="project-new" data-i18n-title="project.open_other"><i data-icon="folder-open"></i></button>
       </div>
-      <div id="project-list"></div>
+      <div class="route-scroll">
+        <div class="route-price">
+          <label class="opt"><span><b data-i18n="project.price">Cheapest project</b><small data-i18n="project.price_s"></small></span><span class="switch"><input type="checkbox" id="project-price"><i></i></span></label>
+          <div id="project-price-form" hidden>
+            <div class="price-row"><label for="price-cable" data-i18n="price.cable">Cable</label><span class="money"><i>R$</i><input type="text" inputmode="decimal" id="price-cable" data-price="cable" placeholder="0,00"><i data-i18n="price.per_m">/m</i></span></div>
+            <div class="price-row"><label for="price-rent-of" data-i18n="price.rent_of">Pole rent</label><select id="price-rent-of"></select></div>
+            <p class="price-from" id="price-from"></p>
+            <details id="price-more"><summary data-i18n="price.more">Other prices</summary>
+              <div id="price-others"></div>
+              <button type="button" class="linkbtn" id="price-reset" data-i18n="price.reset">Back to the reference prices</button>
+            </details>
+            <div id="price-status"></div>
+          </div>
+        </div>
+        <div id="project-list"></div>
+      </div>
       <div class="work-foot">
         <label class="opt" id="project-stops-row"><span><b id="project-stops-text"></b><small data-i18n="project.stops_s"></small></span><span class="switch"><input type="checkbox" id="project-stops"><i></i></span></label>
         <button class="btn sec block" id="project-all"><i data-icon="layers"></i><span data-i18n="project.all">Export all in one KMZ</span></button>

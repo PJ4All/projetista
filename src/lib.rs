@@ -21,6 +21,7 @@ pub mod pole_kmz;
 pub mod pole_project;
 pub mod poles;
 pub mod pptx;
+pub mod route_cost;
 pub mod route_project;
 pub mod span;
 pub mod streets;

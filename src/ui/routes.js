@@ -5,8 +5,8 @@
 
 const routeView = new Viewer('project-map');
 routeView.blocked = () => true; // a click chooses a project
-const ROUTE_LOOK = {original: '#94a3b8', shortest: '#ff6a2b', second: '#ff6a2b', poles: '#22c55e', elsewhere: '#a78bfa'};
-const routes = {source: null, title: '', answer: null, chosen: 'shortest', cable: null, stops: false, listed: false, working: false};
+const ROUTE_LOOK = {original: '#94a3b8', shortest: '#ff6a2b', second: '#ff6a2b', poles: '#22c55e', elsewhere: '#a78bfa', cheapest: '#facc15'};
+const routes = {source: null, title: '', answer: null, chosen: 'shortest', cable: null, stops: false, listed: false, billed: false, working: false, ask: 0};
 const routeName = kind => t('project.' + kind);
 const routeOf = kind => routes.answer.projects.find(p => p.kind === kind);
 // Two decimals everywhere, so that the numbers can be compared at a glance.
@@ -28,17 +28,19 @@ async function routeOpen(file) {
   } finally { stop(); }
 }
 async function routeSolve(fit) {
-  const {source} = routes;
+  const {source} = routes, ask = ++routes.ask, before = routes.answer;
   routes.working = true;
+  $('#project-list').classList.add('working');
   try {
-    const answer = await api('project/solve', {lines: source.lines, names: source.names, poles: source.poles, stops: routes.stops ? source.stops.map(s => s.at) : []});
-    if (routes.source !== source) return;
+    const answer = await api('project/solve', {lines: source.lines, names: source.names, poles: source.poles, stops: routes.stops ? source.stops.map(s => s.at) : [], price: priceSent()});
+    if (routes.source !== source || routes.ask !== ask) return; // something newer was asked for
     routes.answer = answer;
     // The first one that really is another way.
-    const other = answer.projects.find(p => p.kind !== 'original' && !p.alike);
-    if (fit || !routeOf(routes.chosen)) Object.assign(routes, {chosen: other ? other.kind : 'original', cable: null});
+    const cheapest = answer.projects.find(p => p.cheapest), had = before && before.projects.some(p => p.cheapest);
+    const other = cheapest || answer.projects.find(p => p.kind !== 'original' && !p.alike);
+    if (fit || (cheapest && !had) || !routeOf(routes.chosen)) Object.assign(routes, {chosen: other ? other.kind : 'original', cable: null});
     routeDraw(fit); routePaint();
-  } finally { routes.working = false; }
+  } finally { if (routes.ask === ask) { routes.working = false; $('#project-list').classList.remove('working'); } }
 }
 function routeClose() {
   Object.assign(routes, {source: null, answer: null, cable: null});
@@ -102,23 +104,30 @@ function routePaint() {
   const {projects} = routes.answer, first = projects[0];
   const least = key => Math.min(...projects.map(p => p[key]));
   const cell = (label, value, best) => `<div class="${best ? 'best' : ''}"><span>${esc(t('project.' + label))}</span><b>${esc(value)}</b></div>`;
-  $('#project-list').innerHTML = projects.map(p => {
+  // The cheapest is what was asked for, so it comes first.
+  const shown = [...projects].sort((a, b) => b.cheapest - a.cheapest);
+  const saved = p => { const n = first.cost && first.cost.total ? Math.round((p.cost.total / first.cost.total - 1) * 100) : 0; return p === first || !n ? '' : `<em>${esc(t('project.cost_change', {n: signed(n, Math.abs(n) + '%')}))}</em>`; };
+  $('#project-list').innerHTML = shown.map(p => {
     const open = p.kind === routes.chosen, change = first.length_m ? Math.round((p.length_m / first.length_m - 1) * 100) : 0;
     return `<div class="route ${open ? 'open' : ''}" data-kind="${p.kind}" style="--c:${ROUTE_LOOK[p.kind]}">
       <button type="button" class="route-main" aria-expanded="${open}">
-        <span class="route-top"><i class="stroke"></i><b>${esc(routeName(p.kind))}</b>${p.kind === 'original' ? '' : `<em>${esc(change ? signed(change, Math.abs(change) + '%') : t('project.same_length'))}</em>`}</span>
+        <span class="route-top"><i class="stroke"></i><b>${esc(routeName(p.kind))}</b>${p.cheapest && p.kind !== 'cheapest' ? `<span class="tag">${esc(t('project.cheapest_tag'))}</span>` : ''}${p.kind === 'original' ? '' : `<em>${esc(change ? signed(change, Math.abs(change) + '%') : t('project.same_length'))}</em>`}</span>
         <small>${esc(routeSays(p))}</small>
         <span class="route-cells">${cell('length', routeMetres(p.length_m), p.length_m === least('length_m'))}${cell('poles_n', poleNumber(p.poles), p.poles === least('poles'))}${cell('bare', routeMetres(p.bare_m), p.bare_m === least('bare_m'))}</span>
+        ${p.cost ? `<span class="route-cost ${p.cheapest ? 'best' : ''}"><b>${money(p.cost.total)}</b>${saved(p)}<small>${esc(t('project.cost_s', {build: money(p.cost.build), rent: money(p.cost.rent_month)}))}</small></span>` : ''}
       </button>
       ${open ? `<div class="route-more">
         ${p.kind === 'original' ? '' : `<p>${esc(t('project.shared', {n: Math.round(p.shared * 100)}))}</p>`}
-        <details ${routes.listed ? 'open' : ''}><summary>${esc(t('project.by_cable', {n: p.cables.length}))}</summary><ul>${p.cables.map((cable, at) => { const d = Math.round(cable.length_m - first.cables[at].length_m); return `<li><button type="button" data-cable="${at}" class="${routes.cable === at ? 'on' : ''}"><span class="nm">${esc(cableTitle(at))}</span><span class="meta">${routeMetres(cable.length_m)}${p.kind === 'original' || !d ? '' : ` <i>${signed(d, routeMetres(Math.abs(d)))}</i>`}</span></button></li>`; }).join('')}</ul></details>
+        ${p.cost ? `<details data-bill ${routes.billed ? 'open' : ''}><summary>${esc(t('project.bill'))}</summary>${routeBill(p)}</details>` : ''}
+        <details data-list ${routes.listed ? 'open' : ''}><summary>${esc(t('project.by_cable', {n: p.cables.length}))}</summary><ul>${p.cables.map((cable, at) => { const d = Math.round(cable.length_m - first.cables[at].length_m); return `<li><button type="button" data-cable="${at}" class="${routes.cable === at ? 'on' : ''}"><span class="nm">${esc(cableTitle(at))}</span><span class="meta">${routeMetres(cable.length_m)}${p.kind === 'original' || !d ? '' : ` <i>${signed(d, routeMetres(Math.abs(d)))}</i>`}</span></button></li>`; }).join('')}</ul></details>
         <div class="route-do"><button type="button" class="btn sm" data-do="export">${icon('download')}${esc(t('project.export'))}</button><button type="button" class="btn sm sec" data-do="edit">${icon('map-pin')}${esc(t('project.edit'))}</button></div></div>` : ''}</div>`;
   }).join('');
   $$('#project-list .route').forEach(card => {
     const kind = card.dataset.kind;
     card.querySelector('.route-main').onclick = () => routeChoose(kind);
-    const list = card.querySelector('details');
+    const bill = card.querySelector('[data-bill]');
+    if (bill) bill.ontoggle = () => { routes.billed = bill.open; };
+    const list = card.querySelector('[data-list]');
     if (list) list.ontoggle = () => { routes.listed = list.open; };
     card.querySelectorAll('[data-cable]').forEach(b => b.onclick = () => {
       const at = Number(b.dataset.cable), off = routes.cable === at;
@@ -127,11 +136,86 @@ function routePaint() {
     });
     card.querySelectorAll('[data-do]').forEach(b => b.onclick = () => ({export: () => routeExport(b, kind), edit: () => routeEdit(kind)})[b.dataset.do]());
   });
+  pricePaint();
   const {stops} = routes.source;
   $('#project-stops-row').hidden = !stops.length;
   $('#project-stops').checked = routes.stops;
   $('#project-stops-text').textContent = t('project.stops', {n: poleNumber(stops.length)});
 }
+
+// ------------------------------------------------------------------ the money
+// What a company pays each month for one place on a pole. The distributors do not publish one table,
+// so each price says where it comes from. Checked in December 2026.
+const RENTS = {
+  mean: {rent: 8.61, url: 'https://transmitter.com.br/coleta-de-postes-da-anatel-r-840-o-ponto-de-fixacao-e-o-que-acontece-com-quem-ficou-fora-do-cadastro-positivo/'},
+  cemig: {rent: 10.89, url: 'https://www5.tjmg.jus.br/jurisprudencia/relatorioEspelhoAcordao.do?inteiroTeor=true&ano=24&ttriCodigo=1&codigoOrigem=0000&numero=468090&sequencial=001&sequencialAcordao=0'},
+  elektro: {rent: 9.49, url: 'https://www.neoenergia.com/documents/d/sp/nekt-plano-de-ocupacao-para-o-compartilhame'},
+  // R$ 3.19 of December 2014 by the IPCA to December 2025.
+  law: {rent: 5.84, rural: 2.92, url: 'https://ipnews.com.br/sancao-lei-estabelece-preco-maximo-para-uso-de-postes-por-provedores/'},
+  own: {}
+};
+const REFERENCE = {launch: 2.7, fittings: 65.9, new_pole: 1850, months: 60};
+const PRICE_UNIT = {launch: 'per_m', fittings: 'per_pole', new_pole: 'per_pole', months: 'months_u', rent: 'per_month', rent_rural: 'per_month'};
+const prices = {on: false, cable: 0, of: null, rent: RENTS.mean.rent, rent_rural: RENTS.mean.rent, ...REFERENCE, ...(store.get('prices', null) || {})};
+const localeNow = () => LANG === 'pt' ? 'pt-BR' : 'en';
+const money = value => 'R$ ' + value.toLocaleString(localeNow(), value < 100 ? {minimumFractionDigits: 2, maximumFractionDigits: 2} : {maximumFractionDigits: 0});
+// "1.234,50", "1234.50" and "R$ 5" are all prices.
+function readPrice(text) {
+  let s = String(text).replace(/[^\d.,]/g, '');
+  const comma = s.lastIndexOf(','), dot = s.lastIndexOf('.');
+  if (comma >= 0 && dot >= 0) s = comma > dot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (comma >= 0) s = s.replace(',', '.');
+  else if (LANG === 'pt' && /^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  const value = parseFloat(s);
+  return Number.isFinite(value) ? value : 0;
+}
+// Until one is chosen: Cemig serves nearly all of Minas Gerais; elsewhere, the average.
+const priceOf = () => prices.of || (routes.source && routes.source.cities.length && routes.source.cities.every(city => city.uf === 'MG') ? 'cemig' : 'mean');
+function priceSent() {
+  if (!prices.on || !(prices.cable > 0)) return null;
+  const of = priceOf(), rent = of === 'own' ? prices.rent : RENTS[of].rent, rural = of === 'own' ? prices.rent_rural : RENTS[of].rural ?? rent;
+  return {cable: prices.cable, launch: prices.launch, fittings: prices.fittings, new_pole: prices.new_pole, months: prices.months, rent, rent_rural: rural};
+}
+const priceText = (key, value) => value.toLocaleString(localeNow(), key === 'months' ? {maximumFractionDigits: 0} : {minimumFractionDigits: 2, maximumFractionDigits: 2});
+function pricePaint() {
+  const of = priceOf(), rent = RENTS[of];
+  $('#project-price').checked = prices.on;
+  $('#project-price-form').hidden = !prices.on;
+  const cable = $('#price-cable');
+  if (document.activeElement !== cable) cable.value = prices.cable ? priceText('cable', prices.cable) : '';
+  $('#price-rent-of').innerHTML = Object.entries(RENTS).map(([key, {rent: value}]) => `<option value="${key}" ${key === of ? 'selected' : ''}>${esc(t('price.' + key) + (value ? ' · R$ ' + priceText('rent', value) : ''))}</option>`).join('');
+  $('#price-from').innerHTML = esc(t(`price.${of}_s`)) + (rent.url ? ` <a href="${esc(rent.url)}" target="_blank" rel="noopener">${esc(t('price.source'))} ↗</a>` : '');
+  const rows = [...(of === 'own' ? ['rent', 'rent_rural'] : []), 'months', 'launch', 'fittings', 'new_pole'];
+  if (of === 'own') $('#price-more').open = true;
+  const others = $('#price-others');
+  if (!others.contains(document.activeElement)) {
+    others.innerHTML = rows.map(key => `<div class="price-row"><label for="price-${key}">${esc(t('price.' + key))}</label><span class="money">${key === 'months' ? '' : '<i>R$</i>'}<input type="text" inputmode="decimal" id="price-${key}" data-price="${key}" value="${esc(priceText(key, prices[key]))}"><i>${esc(t('price.' + PRICE_UNIT[key]))}</i></span></div>`).join('') + `<p class="price-from">${esc(t('price.reference'))}</p>`;
+  }
+  status($('#price-status'), prices.on && !(prices.cable > 0) ? 'info' : '', prices.on && !(prices.cable > 0) ? esc(t('price.ask')) : '');
+}
+function priceChanged() {
+  store.set('prices', prices);
+  pricePaint();
+  if (routes.source) routeSolve(false).catch(error => toast(error.message, true));
+}
+function routeBill(p) {
+  const c = p.cost, months = priceText('months', prices.months), rows = [
+    [t('price.i_cable', {n: routeMetres(p.length_m)}), c.cable], [t('price.i_launch'), c.launch], [t('price.i_fittings', {n: poleNumber(p.poles + c.new_poles)}), c.fittings],
+    [t('price.i_new', {n: poleNumber(c.new_poles)}), c.new_poles_cost], [t('price.i_rent', {n: poleNumber(p.poles), m: months}), c.rent]];
+  return `<table class="route-bill">${rows.filter(row => row[1] > 0).map(([label, value]) => `<tr><td>${esc(label)}</td><td>${money(value)}</td></tr>`).join('')}<tr class="sum"><td>${esc(t('price.i_total', {m: months}))}</td><td>${money(c.total)}</td></tr></table>`;
+}
+$('#project-price').onchange = e => { prices.on = e.target.checked; priceChanged(); if (prices.on && !prices.cable) $('#price-cable').focus(); };
+$('#project-price-form').addEventListener('change', e => {
+  if (e.target.id === 'price-rent-of') prices.of = e.target.value;
+  else if (e.target.dataset.price) {
+    const key = e.target.dataset.price;
+    prices[key] = readPrice(e.target.value);
+    e.target.value = priceText(key, prices[key]);
+  } else return;
+  priceChanged();
+});
+$('#project-price-form').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.price) e.target.blur(); });
+$('#price-reset').onclick = () => { Object.assign(prices, REFERENCE, {of: null, rent: RENTS.mean.rent, rent_rural: RENTS.mean.rent}); priceChanged(); };
 
 // ------------------------------------------------------------------ what comes out
 const routeCables = (p, folder) => p.cables.map((cable, at) => ({name: cableTitle(at), coords: cable.line, note: '', poles: cable.poles.length,

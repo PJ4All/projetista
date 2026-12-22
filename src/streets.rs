@@ -11,6 +11,8 @@
 mod ways;
 
 pub use ways::{Aim, Plan};
+mod worth;
+pub use worth::Worth;
 
 use crate::geo::{self, GRS80};
 use std::cmp::Reverse;
