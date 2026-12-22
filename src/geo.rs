@@ -259,6 +259,26 @@ pub fn distance(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     2.0 * r * h.sqrt().asin()
 }
 
+/// Whether a point (degrees) is within `reach` metres of some lines (degrees).
+pub fn near_lines(point: (f64, f64), lines: &[Vec<(f64, f64)>], reach: f64) -> bool {
+    // Metres on a flat piece of ground around the point, right for such short distances.
+    let (kx, ky) = (111_320.0 * point.1.to_radians().cos(), 110_600.0);
+    let flat = |p: (f64, f64)| ((p.0 - point.0) * kx, (p.1 - point.1) * ky);
+    lines.iter().any(|line| {
+        line.windows(2).any(|pair| {
+            let (a, b) = (flat(pair[0]), flat(pair[1]));
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let square = dx * dx + dy * dy;
+            let t = if square > 0.0 {
+                (-(a.0 * dx + a.1 * dy) / square).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (a.0 + dx * t).hypot(a.1 + dy * t) <= reach
+        })
+    })
+}
+
 /// Metres along a line in degrees (`lon`, `lat`).
 pub fn ground_length(line: &[(f64, f64)]) -> f64 {
     line.windows(2)

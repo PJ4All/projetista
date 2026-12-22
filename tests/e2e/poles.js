@@ -54,7 +54,7 @@ function kml(b64) {
   await page.goto(url);
   await page.evaluate(() => localStorage.setItem('projetista.settings', JSON.stringify({lang: 'pt'})));
   await page.reload();
-  await page.click('button[data-t=poles]');
+  await page.keyboard.press('Control+4'); // the shortcut must leave the map as ready as a click does
   const idle = () => page.waitForFunction(() => pole.solved && !pole.working);
   const line = i => page.evaluate(i => pole.solved.cables[i].line, i).then(l => l.map(xy));
   const used = i => page.evaluate(i => pole.solved.cables[i].poles, i);

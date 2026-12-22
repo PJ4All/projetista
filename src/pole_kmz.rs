@@ -23,6 +23,8 @@ pub struct OutCable {
     pub poles: usize,
     pub longest_m: f64,
     pub color: Option<String>,
+    /// The folder it goes in, when several projects share a file.
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -89,7 +91,7 @@ pub fn document(title: &str, cables: &[OutCable], poles: &[OutPole], pt: bool) -
         let color = cable.color.as_deref().map(crate::kml::to_kml_color);
         let mut placemark = line(
             &cable.name,
-            &lines,
+            cable.folder.as_deref().unwrap_or(&lines),
             &cable.coords,
             color.as_deref().unwrap_or(CABLE_COLOR),
             3.0,
@@ -152,7 +154,14 @@ pub fn document(title: &str, cables: &[OutCable], poles: &[OutPole], pt: bool) -
                 .push(line(&cable.name, &drawn, coords, DRAWN_COLOR, 1.5));
         }
     }
-    doc.groups = [lines, used, unused, drawn]
+    let mut folders: Vec<String> = Vec::new();
+    for folder in cables.iter().filter_map(|cable| cable.folder.clone()) {
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders.extend([lines, used, unused, drawn]);
+    doc.groups = folders
         .into_iter()
         .filter(|group| doc.placemarks.iter().any(|pm| pm.group == *group))
         .collect();

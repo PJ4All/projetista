@@ -68,12 +68,18 @@ function applyI18n() {
 
 // ------------------------------------------------------------------ basics
 $$('nav button').forEach(b => b.onclick = () => show(b.dataset.t));
+// What a screen does when it opens, by the rail, a shortcut or a dropped file.
+const onShow = {};
 function show(screen) {
+  $('#toast').classList.remove('show'); // it spoke of the other screen
   $$('nav button').forEach(x => x.classList.toggle('active', x.dataset.t === screen));
   $$('.screen').forEach(s => s.classList.toggle('active', s.id === screen));
   $$('#' + screen + ' .map').forEach(el => viewers[el.id] && el.offsetParent && viewers[el.id].ensure());
+  if (onShow[screen]) onShow[screen]();
   [60, 400].forEach(ms => setTimeout(() => Object.values(viewers).forEach(v => v.map && v.map.invalidateSize()), ms));
 }
+// A click leaves no keyboard focus ring on the rail.
+$$('nav button').forEach(b => b.addEventListener('click', e => { if (e.detail) b.blur(); }));
 const current = () => $('.screen.active').id;
 
 // A short message at the bottom; `action` adds a button, e.g. "Show in folder".
@@ -81,6 +87,10 @@ function toast(msg, err, action) {
   const el = $('#toast');
   el.innerHTML = icon(err ? 'triangle-alert' : 'circle-check') + `<span>${esc(msg)}</span>`;
   if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = action.run; el.appendChild(b); }
+  // Over the map, clear of the panel.
+  const screen = $('.screen.split.active:not(.collapsed)'), panel = screen && screen.querySelector('.panel');
+  const covered = panel && getComputedStyle(panel).position === 'absolute' ? panel.getBoundingClientRect().right : 0;
+  el.style.left = (covered + innerWidth) / 2 + 'px'; el.style.maxWidth = innerWidth - covered - 32 + 'px';
   el.className = 'toast show' + (err ? ' err' : '');
   clearTimeout(el._h); el._h = setTimeout(() => el.className = 'toast' + (err ? ' err' : ''), err ? 7000 : action ? 6500 : 4200);
 }
@@ -115,7 +125,10 @@ function status(el, kind, html) {
   el.innerHTML = html ? `<div class="status ${kind}">${lead}<div>${html}</div></div>` : '';
 }
 
-function fmtBytes(n) { return n > 1048576 ? (n / 1048576).toFixed(2) + ' MB' : (n / 1024).toFixed(1) + ' KB'; }
+function fmtBytes(n) {
+  const big = n > 1048576, digits = big ? 2 : 1;
+  return (n / (big ? 1048576 : 1024)).toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en', {minimumFractionDigits: digits, maximumFractionDigits: digits}) + (big ? ' MB' : ' KB');
+}
 
 // ------------------------------------------------------------------ files
 const files = {};
@@ -204,7 +217,7 @@ window.addEventListener('drop', e => {
 function routeFile(f) {
   if (!f) return;
   const ext = f.name.split('.').pop().toLowerCase();
-  const kmz = current() === 'map' ? ['map', 'map-drop'] : current() === 'poles' ? ['poles', 'poles-cables'] : ['edit', 'edit-drop'];
+  const kmz = current() === 'map' ? ['map', 'map-drop'] : current() === 'poles' ? ['poles', 'poles-cables'] : current() === 'project' ? ['project', 'project-drop'] : ['edit', 'edit-drop'];
   const table = current() === 'ppt' ? ['ppt', 'ppt-data'] : ['tools', 'pt-drop'];
   const r = {dwg: ['cad', 'cad-drop'], dxf: ['cad', 'cad-drop'], kmz, kml: kmz, pptx: ['ppt', 'ppt-template'], projetista: ['poles', 'poles-cables'], csv: table, json: table, txt: table}[ext];
   if (!r) return toast(t('drop.unknown', {ext}), true);
@@ -1208,13 +1221,13 @@ function paintGroups() {
         <input type="text" value="${esc(e.rename ?? g.name)}" data-i="${i}" data-k="rename">
         <label class="check" style="margin:0;flex:0 0 auto" title="${esc(t('edit.visible'))}"><input type="checkbox" data-i="${i}" data-k="visible" ${e.hidden ? '' : 'checked'}></label>
       </div>
-      <div class="muted" style="margin-top:4px">${g.count} · ${Object.entries(g.kinds).map(([k, n]) => `${n} ${t('kind.' + k)}`).join(', ')}</div>
+      <div class="muted" style="margin-top:4px">${Object.entries(g.kinds).map(([k, n]) => `${n} ${t(`kind.${k}${n === 1 ? '_1' : ''}`)}`).join(', ')}</div>
       <div class="mini">
-        ${kind !== 'point' ? `<div><label>${esc(t('edit.width'))} <span>${e.width ?? g.width}</span></label><input type="range" min="0.5" max="10" step="0.5" value="${e.width ?? g.width}" data-i="${i}" data-k="width"></div>` : ''}
+        ${kind !== 'point' ? `<div><label>${esc(t('edit.width'))} <span>${Number(e.width ?? g.width).toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en')}</span></label><input type="range" min="0.5" max="10" step="0.5" value="${e.width ?? g.width}" data-i="${i}" data-k="width"></div>` : ''}
         ${kind === 'polygon' ? `<div><label>${esc(t('edit.fill'))} <span>${Math.round((e.fill_opacity ?? g.fill_opacity) * 100)}%</span></label><input type="range" min="0" max="1" step="0.05" value="${e.fill_opacity ?? g.fill_opacity}" data-i="${i}" data-k="fill_opacity"></div>` : ''}
         ${kind === 'point' ? `<div><label>${esc(t('edit.icon'))}</label><select data-i="${i}" data-k="icon"><option value="">${esc(t('edit.keep'))}</option>${ed.info.icons.map(ic => `<option ${e.icon === ic.name ? 'selected' : ''} value="${ic.name}">${esc(t('icon.' + ic.name))}</option>`).join('')}</select></div>` : ''}
         <div><label>${esc(t('edit.label'))}</label><select data-i="${i}" data-k="label_field">${fieldOpts}</select></div>
-        <div><label class="check" style="margin-top:18px"><input type="checkbox" data-i="${i}" data-k="show_labels" ${e.show_labels === false ? '' : (e.show_labels ? 'checked' : '')}> ${esc(t('edit.show_labels'))}</label></div>
+        <div class="full"><label class="check" style="margin:0"><input type="checkbox" data-i="${i}" data-k="show_labels" ${e.show_labels === false ? '' : (e.show_labels ? 'checked' : '')}> ${esc(t('edit.show_labels'))}</label></div>
       </div></div>`;
   }).join('');
   $$('#edit-groups [data-k]').forEach(el => el.oninput = el.onchange = () => {
@@ -1405,10 +1418,10 @@ $('#map-open').onclick = () => {
 };
 $('#map-go').onclick = e => busy(e.currentTarget, async () => {
   if (!files['map-drop']) throw new Error(t('err.NO_FILE'));
-  const j = await api('map', {file: files['map-drop'], rules: rulesJson()});
+  const j = await api('map', {file: files['map-drop'], rules: {...rulesJson(), unmatched_name: t('map.unmatched')}});
   const color = Object.fromEntries(rules.map(r => [r.name, r.color]));
   $('#map-table').innerHTML = `<table><tr><th>${esc(t('map.rule'))}</th><th class="num">${esc(t('map.items'))}</th></tr>` +
-    j.counts.map(([n, c]) => `<tr><td><span class="chip" style="cursor:default"><span class="dot" style="background:${color[n] || '#9e9e9e'}"></span>${esc(n === 'Unmatched' ? t('map.unmatched') : n)}</span></td><td class="num">${c}</td></tr>`).join('') + '</table>';
+    j.counts.map(([n, c]) => `<tr><td><span class="chip" style="cursor:default"><span class="dot" style="background:${color[n] || '#9e9e9e'}"></span>${esc(n)}</span></td><td class="num">${c}</td></tr>`).join('') + '</table>';
   mapView.show(j.geojson, j.groups);
   offerDownload('#map-res', j.file);
 });
@@ -1591,8 +1604,8 @@ $$('.panel-toggle').forEach(b => b.onclick = () => {
 });
 
 // ------------------------------------------------------------------ keyboard
-const OPENS = {cad: 'cad-drop', edit: 'edit-drop', map: 'map-drop', poles: 'poles-cables', ppt: 'ppt-template'};
-const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go', poles: '#poles-save'};
+const OPENS = {cad: 'cad-drop', edit: 'edit-drop', map: 'map-drop', poles: 'poles-cables', project: 'project-drop', ppt: 'ppt-template'};
+const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go', poles: '#poles-save', project: '#project-list .route.open [data-do=export]'};
 $$('[data-open]').forEach(b => b.onclick = () => document.getElementById(b.dataset.open).click());
 document.addEventListener('keydown', e => {
   if (settingsOpen() || e.altKey) return;
@@ -1603,13 +1616,13 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey) {
     if (key === 'o' && OPENS[screen]) run = () => document.getElementById(OPENS[screen]).click();
     else if (key === 's') run = () => {
-      if (screen === 'poles' && !pole.solved) return;
+      if (screen === 'poles' && !pole.solved || screen === 'project' && !routes.answer) return;
       if (screen !== 'cad') return SAVES[screen] && $(SAVES[screen]).click();
       if (cad.adjusting) $('#adj-apply').click(); else if (cad.res) save(cad.res.file);
     };
     else if (key === 'f' && view) run = () => view.openSearch(true);
     else if (key === 'z' && screen === 'cad' && cad.adjusting && !typing) run = undoAdjust;
-    else if (/^[1-6]$/.test(key)) run = () => show($$('nav button')[key - 1].dataset.t);
+    else if (/^[1-7]$/.test(key)) run = () => show($$('nav button')[key - 1].dataset.t);
   } else if (view && key === 'escape') {
     if (view.measuring) run = () => view.measure(false);
     else if (screen === 'cad' && cad.matching) run = () => { cad.matching = cad.pending = null; paintMatch(); };

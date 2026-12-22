@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0
+
+### Added
+- **Project mode.** Open a cables KMZ and the app draws three more projects for the same cables, each by different streets: *Shortest*, *More poles* (streets that already have poles) and *Other streets* (away from the original, for a second way). The ends of the cables and the places where they branch stay the same.
+  - The four are compared side by side: cable, poles used and cable without poles, and cable by cable.
+  - When the original is already the shortest, or the streets give no other way, the app says so.
+  - The cables can be made to go through the points of the file, such as splice boxes.
+  - Export one project with its poles, or all of them in one KMZ, each in its folder. *Edit in Poles* goes on with the one you choose.
+
+### Fixed
+- Opening *Poles* with the keyboard, or by dropping a file from another tool, left the map without its tools: clicks on poles and cables did nothing.
+- On smaller windows the layers panel covered the *Poles* tools, and messages appeared over the side panel. Hints are now at the bottom of the map.
+- Texts that were cut in the rules, *Tools* going over the edge of the side bar, repeated counts in the editor ("2 · 2 lines"), and sizes and numbers not written in Portuguese.
+- The folder for items with no rule has a Portuguese name when the app is in Portuguese.
+
+### Changed
+- Plainer page backgrounds and headings.
+
 ## 0.6.0
 
 ### Poles, made anew

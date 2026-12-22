@@ -24,6 +24,7 @@ use std::time::Duration;
 
 const PAGE: &str = include_str!("ui/index.html");
 const APP_JS: &str = include_str!("ui/app.js");
+const ROUTES_JS: &str = include_str!("ui/routes.js");
 const POLES_JS: &str = include_str!("ui/poles.js");
 const I18N_JS: &str = include_str!("ui/i18n.js");
 const ICONS_JS: &str = include_str!("ui/icons.js");
@@ -137,6 +138,7 @@ pub fn asset(path: &str) -> Option<(&'static [u8], &'static str)> {
     Some(match path {
         "/" | "/index.html" => (PAGE.as_bytes(), "text/html; charset=utf-8"),
         "/app.js" => (APP_JS.as_bytes(), js),
+        "/routes.js" => (ROUTES_JS.as_bytes(), js),
         "/poles.js" => (POLES_JS.as_bytes(), js),
         "/i18n.js" => (I18N_JS.as_bytes(), js),
         "/icons.js" => (ICONS_JS.as_bytes(), js),
@@ -617,8 +619,24 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
             if lines.is_empty() {
                 bail!("NO_CABLES: the cables file has no lines");
             }
+            // Project mode looks for ways around the cables, so it needs the poles there too.
+            let around = if v["room"].as_bool() == Some(true) {
+                crate::route_project::area(&lines)
+            } else {
+                bounds(&lines)
+            };
+            let stops: Vec<Value> = cable_doc
+                .placemarks
+                .iter()
+                .filter_map(|placemark| match &placemark.geom {
+                    kmz::Geom::Point(p) if crate::geo::near_lines(*p, &lines, 25.0) => {
+                        Some(json!({"name": placemark.name, "at": p}))
+                    }
+                    _ => None,
+                })
+                .collect();
             // The poles come from the BDGD of the distributor that serves these cables.
-            let poles = crate::bdgd::poles_in_area(bounds(&lines), &crate::bdgd::cache_dir())?;
+            let poles = crate::bdgd::poles_in_area(around, &crate::bdgd::cache_dir())?;
             if poles.is_empty() {
                 bail!("NO_POLES: the BDGD has no poles along these cables");
             }
@@ -641,7 +659,9 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
                         "poles": counts[&city.code], "outline": city.outline})
                 })
                 .collect();
-            Ok(json!({"lines": lines, "names": names, "poles": pole_json, "cities": cities}))
+            Ok(
+                json!({"lines": lines, "names": names, "poles": pole_json, "cities": cities, "stops": stops}),
+            )
         }
         "poles/clip" => {
             // Cuts the cables to the towns that were kept.
@@ -694,6 +714,25 @@ fn api(st: &mut State, route: &str, v: Value) -> Result<Value> {
             let mut out = serde_json::to_value(answer)?;
             out["trouble"] = json!(trouble);
             Ok(out)
+        }
+        "project/solve" => {
+            let wish: crate::route_project::Wish =
+                serde_json::from_value(v).context("NO_CABLES: send the cables first")?;
+            if wish.lines.is_empty() {
+                bail!("NO_CABLES: there are no cables");
+            }
+            let (zone, south) = work_zone(&wish.lines);
+            // Other ways are streets: without them there is nothing to offer.
+            let streets = st
+                .streets(&crate::route_project::widened(&wish.lines), zone, south)
+                .context("OSM_UNAVAILABLE: the streets could not be fetched")?;
+            if streets.is_empty() {
+                bail!("NO_STREETS: there are no streets along the cables");
+            }
+            crate::bdgd::report("link", 0, 0);
+            let answer = crate::route_project::solve(&wish, &streets, zone, south);
+            crate::bdgd::report("", 0, 0);
+            Ok(serde_json::to_value(answer)?)
         }
         "poles/export" => {
             use crate::pole_kmz::{OutCable, OutPole};

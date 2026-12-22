@@ -8,6 +8,10 @@
 //! - [`Streets::pull`] sends a cable through a chosen place and on to its end.
 //! - [`Streets::kerb`] moves a pole registered on the road or inside a block to the kerb.
 
+mod ways;
+
+pub use ways::{Aim, Plan};
+
 use crate::geo::{self, GRS80};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};

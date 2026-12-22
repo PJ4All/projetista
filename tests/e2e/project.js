@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Project mode, from one KMZ to four projects and their files.
+//   PROJETISTA_OVERPASS=http://127.0.0.1:7899/ PROJETISTA_CACHE=<empty dir> projetista ui --no-browser &
+//   node tests/e2e/project.js http://127.0.0.1:7878 [screenshots-dir]
+// ANEEL is simulated and the streets are served here (port 7899, or STREETS_PORT). The routes are
+// the real ones.
+const {chromium} = require('playwright');
+const http = require('http'), zlib = require('zlib');
+const [url, shots] = process.argv.slice(2);
+let failed = 0;
+const check = (ok, what) => { console.log((ok ? 'ok - ' : 'FAIL - ') + what); if (!ok) failed++; };
+
+// A town of 100 m blocks near Belo Horizonte, away from the one of poles.js.
+const LON = -43.985, LAT = -19.875, KX = 111320 * Math.cos(LAT * Math.PI / 180), KY = 110640, N = 8;
+const at = (x, y) => [LON + x / KX, LAT + y / KY], xy = ([lon, lat]) => [(lon - LON) * KX, (lat - LAT) * KY];
+const ways = [];
+for (let i = 0; i < N; i++) {
+  ways.push(Array.from({length: N}, (_, k) => at(k * 100, i * 100)), Array.from({length: N}, (_, k) => at(i * 100, k * 100)));
+}
+const overpass = JSON.stringify({elements: ways.map((g, id) => ({type: 'way', id, tags: {highway: 'residential'}, geometry: g.map(([lon, lat]) => ({lon, lat}))}))});
+let up = false;
+const streets = http.createServer((q, r) => { q.resume(); q.on('end', () => { if (!up) r.statusCode = 504; r.end(up ? overpass : 'busy'); }); }).listen(Number(process.env.STREETS_PORT) || 7899, '127.0.0.1');
+// Poles on the street y = 200 and on the sides x = 0 and x = 700; the original has none.
+const poles = [];
+const put = (x, y) => { const [lon, lat] = at(x, y); poles.push({id: 'P' + poles.length, lon, lat, mun: 1, rural: false}); };
+for (let k = 0; k < 24; k++) put(8 + k * 30, 206);
+for (let k = 0; k < 7; k++) { put(6, 5 + k * 30); put(694, 5 + k * 30); }
+// The backbone comes in two pieces with the same name; the branch leaves it at x = 400.
+const load = {lines: [[at(0, 4), at(250, 3)], [at(250, 3), at(700, 5)], [at(400, 4), at(396, 700)]], names: ['BACKBONE', 'BACKBONE', 'RAMAL'], poles,
+  cities: [{code: 1, name: 'Belo Horizonte', uf: 'MG', poles: poles.length, outline: []}], stops: [{name: 'CEO-01', at: at(200, 6)}]};
+
+function kml(b64) {
+  const zip = Buffer.from(b64, 'base64'), end = zip.lastIndexOf(Buffer.from('PK\x05\x06')), dir = zip.readUInt32LE(end + 16);
+  const size = zip.readUInt32LE(dir + 20), start = zip.readUInt32LE(dir + 42), from = start + 30 + zip.readUInt16LE(start + 26) + zip.readUInt16LE(start + 28);
+  return zlib.inflateRawSync(zip.subarray(from, from + size)).toString();
+}
+
+(async () => {
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1440, height: 860}, acceptDownloads: true});
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => m.type() === 'error' && !/ERR_|Failed to load/.test(m.text()) && errors.push(m.text()));
+  await page.route(/arcgisonline/, r => r.abort());
+  let asked; await page.route('**/api/poles/load', r => { asked = r.request().postDataJSON(); r.fulfill({json: load}); });
+  let sent; page.on('response', async r => { if (/poles\/export/.test(r.url())) sent = await r.json(); });
+  const exported = async click => { sent = null; await click(); for (let i = 0; i < 60 && !sent; i++) await page.waitForTimeout(50); return sent.file; };
+  await page.goto(url);
+  await page.evaluate(() => localStorage.setItem('projetista.settings', JSON.stringify({lang: 'pt'})));
+  await page.reload();
+  await page.keyboard.press('Control+5');
+  check(await page.isVisible('#project-drop'), 'Ctrl+5 opens project mode');
+  const open = async () => { const [c] = await Promise.all([page.waitForEvent('filechooser'), page.click('#project-drop')]); await c.setFiles({name: 'Bairro.kmz', mimeType: 'application/zip', buffer: Buffer.from('x')}); };
+
+  await open(); await page.waitForSelector('#project-status .warn');
+  check(/ruas/.test(await page.textContent('#project-status')) && await page.isVisible('#project-drop'), 'without the streets it says so: ' + (await page.textContent('#project-status')).trim());
+  up = true;
+  await open(); await page.waitForSelector('#project-list .route');
+  check(asked.room === true, 'poles are asked for around the cables too');
+  const kinds = await page.$$eval('.route', all => all.map(e => e.dataset.kind));
+  check(kinds.join() === 'original,shortest,poles,elsewhere', 'the original and three others');
+  const lines = kind => page.evaluate(k => routeOf(k).cables.map(c => c.line), kind).then(all => all.map(l => l.map(xy)));
+  const all = {}; for (const kind of kinds) all[kind] = await lines(kind);
+  const near = (l, [x, y]) => l.some((p, i) => { if (!i) return false; const a = l[i - 1], d = [p[0] - a[0], p[1] - a[1]], q = d[0] ** 2 + d[1] ** 2, t = q ? Math.max(0, Math.min(1, ((x - a[0]) * d[0] + (y - a[1]) * d[1]) / q)) : 0; return Math.hypot(a[0] + d[0] * t - x, a[1] + d[1] * t - y) < 1; });
+  check((await page.evaluate(() => routes.answer.names)).join() === 'BACKBONE,RAMAL', 'the two pieces of the backbone are one cable');
+  check(kinds.every(k => { const [m, r] = all[k]; return Math.hypot(m[0][0], m[0][1]) < 1 && Math.hypot(m[m.length - 1][0] - 700, m[m.length - 1][1]) < 1 && near(m, [400, 0]) && Math.hypot(r[0][0] - 400, r[0][1]) < 1 && Math.hypot(r[r.length - 1][0] - 400, r[r.length - 1][1] - 700) < 1; }), 'every project has the same ends and the branch still on the backbone');
+  check(kinds.every(k => all[k].flat().every(p => p.some(v => Math.abs(v - Math.round(v / 100) * 100) < .5))), 'every project goes along the streets');
+  check(new Set(kinds.map(k => JSON.stringify(all[k].map(l => l.map(p => p.map(Math.round)))))).size === 4, 'no two are the same');
+  const info = await page.evaluate(() => Object.fromEntries(routes.answer.projects.map(p => [p.kind, {bare: p.bare_m, shared: p.shared}])));
+  check(kinds.every(k => info[k].bare >= info.poles.bare), `"more poles" leaves the least cable without support (${Math.round(info.poles.bare)} m; original ${Math.round(info.original.bare)} m)`);
+  check(info.elsewhere.shared < .5, `"other streets" leaves the original's (${Math.round(info.elsewhere.shared * 100)}% shared)`);
+  check(/já é o caminho mais curto/.test(await page.textContent('[data-kind=shortest] small')), 'a straight original is said to be the shortest already');
+  if (shots) await page.screenshot({path: shots + '/project.png'});
+
+  // Choosing, on the list and on the map.
+  await page.click('[data-kind=poles] .route-main');
+  check(await page.getAttribute('.route.open', 'data-kind') === 'poles', 'a card chooses its project');
+  await page.waitForTimeout(400);
+  const spot = await page.evaluate(() => { // a place where only the "elsewhere" project goes
+    const m = routeView.map, r = routeView.el.getBoundingClientRect(), px = c => m.latLngToContainerPoint([c[1], c[0]]);
+    const other = routes.answer.projects.filter(p => p.kind !== 'elsewhere').flatMap(p => p.cables.map(c => c.line));
+    for (const cable of routeOf('elsewhere').cables) for (let i = 1; i < cable.line.length; i++) {
+      const a = px(cable.line[i - 1]), b = px(cable.line[i]), q = a.add(b).divideBy(2);
+      if (q.x > 560 && q.x < r.width - 300 && q.y > 60 && other.every(l => l.every((c, k) => !k || L.LineUtil.pointToSegmentDistance(q, px(l[k - 1]), px(c)) > 14))) return [q.x + r.left, q.y + r.top];
+    }
+    return null;
+  });
+  check(!!spot, 'the third project has a stretch of its own on the map');
+  if (spot) { await page.mouse.click(...spot); check(await page.getAttribute('.route.open', 'data-kind') === 'elsewhere' && await page.isVisible('.route.open [data-cable].on'), 'a click on a line of the map chooses it'); }
+
+  // The points of the file.
+  const passes = async () => { const now = await Promise.all(kinds.map(lines)); return now.every(l => near(l[0], [200, 0])); };
+  const before = await passes();
+  await page.click('#project-stops-row .switch input'); await page.waitForFunction(() => routes.stops && !routes.working);
+  check(!before && await passes(), 'with the switch on, every project goes through the points of the file');
+  await page.click('#project-stops-row .switch input'); await page.waitForFunction(() => !routes.stops && !routes.working);
+
+  // The files.
+  await page.click('[data-kind=poles] .route-main');
+  let file = await exported(() => page.click('.route.open [data-do=export]')), text = kml(file.b64);
+  check(file.name === 'Bairro - Mais postes.kmz' && /<name>Cabos<\/name>/.test(text) && /<name>Postes usados<\/name>/.test(text) && /<name>RAMAL<\/name>/.test(text), 'one project to a KMZ, with cables and poles');
+  file = await exported(() => page.click('#project-all')); text = kml(file.b64);
+  check(['Original', 'Mais curta', 'Mais postes', 'Por outras ruas'].every(n => text.includes(`<name>${n}</name>`)), 'all of them to one KMZ, each in its folder');
+
+  // On to Poles.
+  const wanted = await lines('poles');
+  await page.click('.route.open [data-do=edit]'); await page.waitForFunction(() => pole.solved && !pole.working);
+  const got = (await page.evaluate(() => pole.solved.cables.map(c => c.line))).map(l => l.map(xy));
+  check(await page.inputValue('#poles-title') === 'Bairro - Mais postes' && got.every((l, i) => l.every(p => near(wanted[i], p)) && wanted[i].every(p => near(l, p))), 'the project goes on in Poles, by the same way');
+  await page.click('button[data-t=project]');
+  await page.click('#project-new');
+  check(await page.isVisible('#project-drop') && !await page.isVisible('#project-work'), 'another file can be opened');
+  const missing = await page.evaluate(() => { const keys = o => Object.keys(o).filter(k => /^(project|nav|kind|set)\./.test(k)); return keys(I18N.en).filter(k => !(k in I18N.pt)).concat(keys(I18N.pt).filter(k => !(k in I18N.en))); });
+  check(!missing.length, 'every text is in both languages ' + missing.join());
+  check(!errors.length, 'no console errors ' + errors.join(' | '));
+  await b.close(); streets.close();
+  process.exit(failed ? 1 : 0);
+})().catch(e => { console.error('FAIL -', e); process.exit(1); });

@@ -571,8 +571,8 @@ function polePaintOptions() {
 }
 
 // ------------------------------------------------------------------ opening
-function showPoleProgress() {
-  const bar = $('#poles-progress'), text = $('#poles-progress-text'), pct = $('#poles-progress-pct'), fill = $('#poles-progress-fill');
+function showPoleProgress(screen = 'poles') {
+  const part = name => $(`#${screen}-${name}`), bar = part('progress'), text = part('progress-text'), pct = part('progress-pct'), fill = part('progress-fill'), start = part('start');
   let stopped = false;
   const tick = async () => {
     let p;
@@ -583,9 +583,9 @@ function showPoleProgress() {
     fill.style.width = p.total > 0 ? (Math.min(1, p.done / p.total) * 100).toFixed(1) + '%' : '';
     pct.textContent = p.total > 0 ? Math.floor(Math.min(1, p.done / p.total) * 100) + '%' : '';
   };
-  bar.hidden = false; $('#poles-start').classList.add('loading'); tick();
+  bar.hidden = false; start.classList.add('loading'); tick();
   const timer = setInterval(tick, 300);
-  return () => { stopped = true; clearInterval(timer); bar.hidden = true; $('#poles-start').classList.remove('loading'); };
+  return () => { stopped = true; clearInterval(timer); bar.hidden = true; start.classList.remove('loading'); };
 }
 async function poleOpen(file) {
   const stop = showPoleProgress();
@@ -673,7 +673,7 @@ document.addEventListener('keydown', e => {
   }
   if (run) { e.preventDefault(); run(); }
 });
-$('nav button[data-t=poles]').addEventListener('click', () => { poleWire(); if (!pole.source) poleLast(); });
+onShow.poles = () => { poleWire(); if (!pole.source) poleLast(); };
 rerenders.push(() => { if (pole.source && pole.solved) { poleDraw(false); polePaint(); poleTool(pole.tool); } });
 
 // ------------------------------------------------------------------ start of the whole page

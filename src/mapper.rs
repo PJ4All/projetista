@@ -34,6 +34,9 @@ pub struct RuleSet {
     /// Each placemark goes only into the first rule it matches.
     #[serde(default, alias = "primeira_regra")]
     pub first_match: bool,
+    /// Another name for that folder, such as one in the user's language.
+    #[serde(default)]
+    pub unmatched_name: Option<String>,
 }
 fn yes() -> bool {
     true
@@ -222,6 +225,10 @@ pub fn map(doc: &Doc, rules: &RuleSet) -> Result<(Doc, Vec<(String, usize)>)> {
         out.groups.push(r.name.clone());
         counts.push((r.name.clone(), n));
     }
+    let rest_name = rules
+        .unmatched_name
+        .clone()
+        .unwrap_or_else(|| UNMATCHED.into());
     if rules.keep_unmatched {
         let style = Style::for_color("ff9e9e9e");
         let rest: Vec<Placemark> = doc
@@ -230,13 +237,13 @@ pub fn map(doc: &Doc, rules: &RuleSet) -> Result<(Doc, Vec<(String, usize)>)> {
             .enumerate()
             .filter(|(i, _)| !used[*i])
             .map(|(_, p)| Placemark {
-                group: UNMATCHED.into(),
+                group: rest_name.clone(),
                 style: style.clone(),
                 ..p.clone()
             })
             .collect();
-        counts.push((UNMATCHED.into(), rest.len()));
-        out.groups.push(UNMATCHED.into());
+        counts.push((rest_name.clone(), rest.len()));
+        out.groups.push(rest_name.clone());
         out.placemarks.extend(rest);
     }
     Ok((out, counts))
