@@ -52,6 +52,10 @@ node tests/e2e/ui.js http://127.0.0.1:7878 shots/   # also saves screenshots
 - **Tests:** add a unit test for parsing, geodesy and location logic changes. Run the browser test for interface changes.
 - Code, comments and commit messages are in English.
 
+## Pictures
+
+The pictures of the program on the site and in the README are taken on GitHub: change something in `tools/site-images` on a branch, and the *Images* workflow commits new ones to it.
+
 ## Releasing
 
 Change the version number in `Cargo.toml`, `app/Cargo.toml` and `app/tauri.conf.json`, add the changes to `CHANGELOG.md`, and merge to `main`.

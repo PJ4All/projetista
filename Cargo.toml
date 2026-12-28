@@ -9,7 +9,7 @@ repository = "https://github.com/PJ4All/projetista"
 readme = "README.md"
 keywords = ["kmz", "dwg", "dxf", "utm", "gis"]
 categories = ["command-line-utilities", "science::geo"]
-exclude = ["docs/", "tests/", "app/"]
+exclude = ["docs/", "tests/", "app/", "site/", "tools/"]
 default-run = "projetista"
 
 [dependencies]

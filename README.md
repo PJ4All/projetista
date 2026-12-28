@@ -38,6 +38,14 @@ Projetista works out where the drawing belongs on its own, and asks you only whe
 
 **DXF**, **Sheet**, **Batch** and **Company** show a live preview beside the options: the drawing on the map with its UTM coordinates, or the sheet exactly as the PDF will be.
 
+| Sheet, with its preview | Batch |
+|---|---|
+| ![PDF sheet](docs/screenshots/sheet.jpg) | ![Many files at once](docs/screenshots/batch.jpg) |
+
+| DXF | Company |
+|---|---|
+| ![KMZ to DXF](docs/screenshots/dxf.jpg) | ![Company](docs/screenshots/company.jpg) |
+
 ### Automatic georeferencing
 
 When you drop a drawing, Projetista tries these sources in order. It stops at the first one it can trust.
