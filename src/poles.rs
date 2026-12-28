@@ -307,7 +307,8 @@ pub fn link(
         bare_m: bare
             .iter()
             .filter(|length| **length > options.bare_m())
-            .sum(),
+            // From +0: an empty sum of floats is -0, shown as "-0 m".
+            .fold(0.0, |sum, length| sum + length),
         chains,
     }
 }
@@ -653,5 +654,6 @@ mod tests {
         assert!(used(&link).is_empty());
         assert!((link.bare_m - 200.0).abs() < 0.5);
         assert_eq!(run(&[], &[], &[]).bare_m, 0.0);
+        assert!(run(&[], &[], &[]).bare_m.is_sign_positive());
     }
 }

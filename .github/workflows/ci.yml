@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# A new push makes the run of the previous one useless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test (${{ matrix.os }})
@@ -21,8 +26,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
         if: runner.os == 'Linux'
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo clippy -p projetista --all-targets -- -D warnings
+      - run: cargo test -p projetista
 
   desktop:
     name: Desktop app (${{ matrix.os }})
@@ -52,14 +57,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: cargo build
-      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - run: cargo build -p projetista
+      - run: npm install --no-save playwright axe-core && npx playwright install --with-deps chromium
       - run: |
           PROJETISTA_OVERPASS=http://127.0.0.1:7899/ PROJETISTA_CACHE="$RUNNER_TEMP/cache" ./target/debug/projetista ui --no-browser &
           sleep 2
           node tests/e2e/ui.js http://127.0.0.1:7878 screenshots
           node tests/e2e/poles.js http://127.0.0.1:7878 screenshots
           node tests/e2e/project.js http://127.0.0.1:7878 screenshots
+          node tests/e2e/office.js http://127.0.0.1:7878 screenshots
       - uses: actions/upload-artifact@v4
         if: always()
         with:

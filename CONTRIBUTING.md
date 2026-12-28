@@ -14,7 +14,7 @@ Open an issue with:
 ## Development
 
 ```sh
-git clone https://github.com/23Edu4rd0/projetista
+git clone https://github.com/PJ4All/projetista
 cd projetista
 cargo run                     # opens the interface (http://127.0.0.1:7878)
 cargo test                    # unit tests
@@ -23,7 +23,15 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 The interface is plain HTML/CSS/JS in `src/ui/`, embedded into the binary at build time. There is no Node toolchain or bundler.
-After you change it, run `cargo run` again and reload the page.
+
+To see a change:
+
+| You changed | In the browser (`cargo run`) | In the desktop app |
+|---|---|---|
+| `src/ui/` | reload the page, nothing to compile | `cargo run -p projetista-app` |
+| Rust code | `cargo run` again: it takes the place of the one that is open | `cargo run -p projetista-app` |
+
+`cargo build` builds both programs, in `target/debug`; `cargo build --release` puts them in `target/release`, another folder. Without the system web view, add `-p projetista` to build only the first.
 
 ### Browser test
 

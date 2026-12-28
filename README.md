@@ -3,6 +3,8 @@
 **Everyday tools for network designers**: power, telecom, water and gas.
 It turns CAD drawings into KMZ files that land in the right place, and lets you edit and colour KMZ files.
 It also builds PowerPoint presentations from spreadsheets.
+**[Site and downloads](https://pj4all.github.io/projetista/)** (português · [English](https://pj4all.github.io/projetista/en/))
+
 Everything runs on your own computer, in a **native desktop app** for Windows, macOS and Linux.
 The map fills the window (satellite imagery with street names by default, plus street, light and terrain maps), and the tools float over it in rounded, frosted-glass panels.
 There is a light and a dark theme, and by default it follows your computer.
@@ -27,6 +29,8 @@ Projetista works out where the drawing belongs on its own, and asks you only whe
 | **Rules Mapper** | Sort and colour KMZ items into folders with conditions such as *layer = POLES and STATE in (bad, critical)*. You can match on fields, folder, name or table. |
 | **Poles** | Open the cables KMZ and everything is worked out at once: the poles come from the distributor's BDGD (ANEEL), the cables go to the centre of the streets they follow, and each one is hung on its poles. Then **pull a cable through a pole** (click or drag) and it goes round by the streets and on to its end. Move, add, name or rule out poles; keep cables as drawn; keep only some cities; see long spans and stretches without poles. Undo and redo everything, see what it costs as you change it, save the project, and export the cables and poles to KMZ, or the poles to a table. |
 | **Project** | Open the cables KMZ and get **three more projects for the same cables, each by different streets**: the shortest, the one with the most poles already in place, and one that stays away from the original (a second way, for redundancy). They are compared by cable length, poles and stretches without poles. It also looks for **the cheapest way**, adding up cable with its slack, splice boxes, fusions, fittings, new poles and pole rent, from reference prices you can change, and writes the **budget to Excel**. Save it and continue later. Export one, export all in one KMZ, or go on with one in *Poles*. |
+| **DXF and PDF sheets** | From the KMZ editor or from a located drawing: a **DXF in UTM** (layers, blocks with attributes), or a **PDF sheet to scale**, A4 to A0, with UTM grid, legend, north arrow and title block. |
+| **Many files at once** | In *Tools*: drop several files; drawings become KMZ and KMZ files become DXF, in one zip. What could not be converted says why. |
 | **Presentations** | Put `{{placeholders}}` in a PowerPoint template and fill it from CSV/JSON. You get one file per row, or one file with a repeated slide. |
 | **Tools** | Coordinate converter (SIRGAS 2000 ⇄ SAD69 ⇄ Córrego Alegre, lat/lon ⇄ UTM, EPSG codes), address → coordinates, quantity takeoff (length per layer, areas, block counts → Excel CSV), and points spreadsheet → KMZ. |
 
@@ -65,7 +69,8 @@ The gear at the bottom of the side bar opens *Settings*. Changes apply at once a
 
 | Section | Options |
 |---|---|
-| **General** | language (system, English, Português), theme (light, dark or follow the system), density (comfortable or compact), transparency of the panels |
+| **Your company** | name, logo, technical responsible, colour of the program and **layer standard** (folders named `POSTE*` always get the same name, colour, icon and width). Saved to one file, prices included, that colleagues open once. In slides, use `{{_company}}`, `{{_responsible}}` and `{{_contact}}`. |
+| **General** | language (system, English, Português), theme (light, dark or follow the system), density (comfortable or compact), larger text, transparency of the panels |
 | **Map** | default base map, label size, cursor coordinates on/off, lat/lon in decimal degrees or degrees-minutes-seconds |
 | **Drawings** | default datum, searching addresses online, exporting texts, adjustment step. The CAD options can still override them for one drawing. |
 | **Privacy & data** | remember recent locations on/off, clear the saved locations, reset all settings |
@@ -78,7 +83,7 @@ The gear at the bottom of the side bar opens *Settings*. Changes apply at once a
 
 ### Download the desktop app (recommended)
 
-Installers are attached to each [release](https://github.com/23Edu4rd0/projetista/releases):
+Installers are attached to each [release](https://github.com/PJ4All/projetista/releases):
 
 | System | File |
 |---|---|
@@ -104,12 +109,12 @@ Run it without arguments to open the interface in your browser instead of a wind
 
 ### Build from source
 
-You need [Rust](https://rustup.rs) 1.88 or newer.
+You need [Rust](https://rustup.rs) 1.88 or newer (1.94 for the desktop app).
 
 ```sh
-git clone https://github.com/23Edu4rd0/projetista
+git clone https://github.com/PJ4All/projetista
 cd projetista
-cargo build --release
+cargo build --release -p projetista
 ./target/release/projetista        # command line; opens the interface in a browser
 ```
 
@@ -141,6 +146,8 @@ projetista cad-to-kmz drawing.dxf --zone 23 --south --datum sad69
 projetista cad-to-kmz drawing.dxf --latlon "-23.55,-46.63" --local --layers POLES,LV_NETWORK
 projetista edit-kmz network.kmz -e edits.json
 projetista map network.kmz -r rules.json
+projetista convert *.dwg network.kmz -o out/ --company company.json   # many files, both ways
+projetista sheet network.kmz --paper A1 --scale 1000 --company company.json --pt
 projetista slides -t template.pptx -d poles.csv --repeat-slide 2 -o poles.pptx
 projetista slides -t proposal.pptx -d clients.csv --name "Proposal_{{client}}.pptx" -o proposals/
 projetista coord 333400 7394600 23S --datum sad69

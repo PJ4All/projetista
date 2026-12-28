@@ -2,14 +2,21 @@
 //! Low-level KML/KMZ helpers: escaping, colours, reading and packaging files.
 
 use anyhow::{Context, Result};
+use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::path::Path;
 
-pub fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+/// Text for XML. Most names have nothing to escape, so they are not copied.
+pub fn esc(s: &str) -> Cow<'_, str> {
+    if !s.contains(['&', '<', '>', '"']) {
+        return Cow::Borrowed(s);
+    }
+    Cow::Owned(
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;"),
+    )
 }
 
 /// Stable KML colour (aabbggrr) for a name.
@@ -72,7 +79,7 @@ pub fn read_bytes(bytes: &[u8]) -> Result<String> {
     if bytes.starts_with(b"PK") {
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
         let names: Vec<String> = (0..z.len())
-            .filter_map(|i| z.by_index(i).ok().map(|f| f.name().to_string()))
+            .filter_map(|i| Some(z.by_index(i).ok()?.name().ok()?.to_string()))
             .collect();
         // doc.kml by convention, otherwise the first .kml at the shallowest level
         let mut kmls: Vec<&String> = names

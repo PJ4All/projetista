@@ -22,7 +22,8 @@ use crate::kmz::{Doc, Placemark, Style};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Deserialize)]
 pub struct RuleSet {
@@ -105,6 +106,25 @@ fn num_eq(val: &str, target: &Value) -> bool {
     matches!((number(val), target.as_f64()), (Some(a), Some(b)) if (a - b).abs() < 1e-9)
 }
 
+/// Tests a regular expression, compiled only the first time it is seen: a rule runs on every item.
+fn matches(pattern: &str, val: &str) -> Result<bool> {
+    thread_local! {
+        static KNOWN: RefCell<HashMap<String, regex::Regex>> = RefCell::default();
+    }
+    KNOWN.with_borrow_mut(|known| {
+        if let Some(re) = known.get(pattern) {
+            return Ok(re.is_match(val));
+        }
+        let re = regex::Regex::new(pattern)?;
+        let found = re.is_match(val);
+        if known.len() > 100 {
+            known.clear(); // patterns still being typed
+        }
+        known.insert(pattern.to_string(), re);
+        Ok(found)
+    })
+}
+
 /// Evaluates a condition. Text comparison ignores case and surrounding spaces.
 pub fn eval(c: &Value, fields: &BTreeMap<String, String>) -> Result<bool> {
     let obj = c.as_object().context("a condition must be a JSON object")?;
@@ -172,7 +192,7 @@ pub fn eval(c: &Value, fields: &BTreeMap<String, String>) -> Result<bool> {
                 }
             }
             "empty" => val.trim().is_empty() == target.as_bool().unwrap_or(true),
-            "regex" => regex::Regex::new(&as_text(target))?.is_match(val),
+            "regex" => matches(&as_text(target), val)?,
             other => bail!("unknown operator: {other}"),
         };
         if !ok {

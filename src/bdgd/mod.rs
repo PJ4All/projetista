@@ -184,8 +184,9 @@ fn build_cache(item: &remote::Item, partial: &Path) -> Result<()> {
     // The geodatabase is a folder inside the zip; its catalog is table 1.
     let catalog_path = archive
         .file_names()
+        .filter_map(Result::ok)
         .find(|name| name.ends_with("/a00000001.gdbtable"))
-        .map(str::to_string)
+        .map(|name| name.to_string())
         .context("BDGD_FORMAT: the BDGD has no geodatabase catalog")?;
     let folder = catalog_path
         .trim_end_matches("a00000001.gdbtable")
