@@ -1,8 +1,9 @@
 name: CI
 
+# Every branch, so a change is tested on the three systems before it reaches main.
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
 
 # A new push makes the run of the previous one useless.
