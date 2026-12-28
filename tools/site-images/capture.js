@@ -4,8 +4,10 @@
 //
 //   node tools/site-images/capture.js http://127.0.0.1:7878 <dir with the shots of tests/e2e/ui.js>
 //
-// The cables and the company are made up. `map-data.tar.xz` has the public data around them, so the
-// pictures come out the same every time: poles from ANEEL's BDGD and streets © OpenStreetMap contributors.
+// The cables and the company are made up. The public data around them is kept here, so the pictures
+// come out the same every time: `poles.json` is what the program answers for `network.kml`, with poles
+// from ANEEL's BDGD (whose whole file has 180 MB), and `map-data.tar.xz` has the streets,
+// © OpenStreetMap contributors.
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path');
 const {chromium} = require('playwright'), sharp = require('sharp');
@@ -29,6 +31,7 @@ async function capture(browser, lang) {
   };
   const open = async (drop, files) => { const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click(drop)]); await chooser.setFiles(files); };
   page.on('filechooser', () => {});
+  await page.route('**/api/poles/load', r => r.fulfill({json: JSON.parse(fs.readFileSync(path.join(__dirname, 'poles.json')))}));
   await page.goto(url);
   await page.evaluate(company => store.set('company', company), JSON.parse(fs.readFileSync(path.join(__dirname, `company-${lang}.json`))));
   await page.reload();
@@ -39,7 +42,8 @@ async function capture(browser, lang) {
 
   const source = path.join(tmp, words.file); fs.copyFileSync(path.join(__dirname, 'network.kml'), source);
   await page.click('nav [data-t=project]'); await open('#project-drop', source);
-  await page.waitForSelector('#project-work:not([hidden])');
+  await page.waitForSelector('#project-work:not([hidden]), #project-status .warn, #project-status .err');
+  if (await page.isHidden('#project-work')) throw new Error('project: ' + await page.textContent('#project-status'));
   await page.evaluate(() => { const on = document.querySelector('#project-price'); if (!on.checked) on.click(); });
   await page.waitForFunction(() => /R\$/.test(document.querySelector('#project-list').textContent) && document.querySelectorAll('.route').length >= 4);
   await page.waitForTimeout(6000); // the cheapest one is worked out last
