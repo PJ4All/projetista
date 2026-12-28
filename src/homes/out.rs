@@ -12,14 +12,32 @@ const MOST_DOORS: usize = 50_000;
 /// Rows of one table, a little under what Excel takes.
 const MOST_ROWS: usize = 1_000_000;
 
+/// How close together the homes of each class are, in words.
+const WORDS: [(&str, &str); 6] = [
+    ("Muito baixa", "Very low"),
+    ("Baixa", "Low"),
+    ("Média", "Medium"),
+    ("Alta", "High"),
+    ("Muito alta", "Very high"),
+    ("Altíssima", "Extreme"),
+];
+
 fn class_name(class: usize, pt: bool) -> String {
-    let unit = if pt { "domicílios/ha" } else { "homes/ha" };
-    match (class, CLASSES.get(class + 1)) {
-        (0, Some(next)) if pt => format!("Até {} {unit}", next.0),
-        (0, Some(next)) => format!("Up to {} {unit}", next.0),
-        (_, Some(next)) => format!("{}–{} {unit}", CLASSES[class].0, next.0),
-        (_, None) if pt => format!("{} {unit} ou mais", CLASSES[class].0),
-        (_, None) => format!("{} {unit} or more", CLASSES[class].0),
+    let word = if pt { WORDS[class].0 } else { WORDS[class].1 };
+    let from = CLASSES[class].0;
+    match CLASSES.get(class + 1) {
+        Some(next) if pt => format!("{word}: {from} a {} casas em 100 × 100 m", next.0),
+        Some(next) => format!("{word}: {from} to {} homes in 100 × 100 m", next.0),
+        None if pt => format!("{word}: mais de {from} casas em 100 × 100 m"),
+        None => format!("{word}: over {from} homes in 100 × 100 m"),
+    }
+}
+
+/// The day of the count, as people write it.
+fn day(date: &str, pt: bool) -> String {
+    match date.split('-').collect::<Vec<_>>()[..] {
+        [y, m, d] if pt => format!("{d}/{m}/{y}"),
+        _ => date.to_string(),
     }
 }
 
@@ -65,16 +83,29 @@ pub fn document(
             let color = crate::kml::to_kml_color(CLASSES[class].1);
             let t = &row.tally;
             let mut fields = BTreeMap::from([
-                (say("Domicílios", "Homes"), t.homes.to_string()),
+                (
+                    say("Domicílios em 2022", "Homes in 2022"),
+                    t.homes.to_string(),
+                ),
                 (say("Casas", "Houses"), (t.houses + t.condos).to_string()),
                 (say("Apartamentos", "Flats"), t.flats.to_string()),
                 (say("Comércio e serviços", "Shops"), t.shops.to_string()),
                 (
-                    say("Domicílios por hectare", "Homes by hectare"),
-                    format!("{density:.1}"),
+                    say("Casas em 100 × 100 m", "Homes in 100 × 100 m"),
+                    format!("{density:.0}"),
                 ),
                 (say("Bairro", "Neighbourhood"), row.place.clone()),
             ]);
+            if let Some(off) = t.off {
+                fields.insert(
+                    say("Residências com luz ligada", "Homes with the power on"),
+                    format!("{:.0}", t.total),
+                );
+                fields.insert(
+                    say("Residências com luz desligada", "Homes with the power off"),
+                    format!("{off:.0}"),
+                );
+            }
             if homes.census {
                 fields.insert(
                     say("Moradores (estimativa)", "People (estimate)"),
@@ -174,7 +205,7 @@ fn whole(n: usize) -> Cell {
 fn along(t: &Tally) -> Option<f64> {
     t.length_m
         .filter(|m| *m >= 50.0)
-        .map(|m| t.homes as f64 / m * 100.0)
+        .map(|m| t.total / m * 100.0)
 }
 
 /// The summary, and the neighbourhoods, streets and blocks of a choice.
@@ -198,7 +229,13 @@ pub fn sheets(
             text(say("Total", "Total"), "head"),
             text(say("Quantidade", "Amount"), "headr"),
         ],
-        vec![text(say("Domicílios", "Homes"), "bold"), whole(t.homes)],
+        vec![
+            text(
+                say("Domicílios no Censo 2022", "Homes in the 2022 Census"),
+                "bold",
+            ),
+            whole(t.homes),
+        ],
         line(say("Casas", "Houses"), whole(t.houses)),
         line(
             say("Casas de vila ou condomínio", "Houses in condominiums"),
@@ -231,10 +268,34 @@ pub fn sheets(
             number(t.area_ha, "metre"),
         ),
         line(
-            say("Domicílios por hectare", "Homes by hectare"),
+            say(
+                "Casas a cada 100 × 100 m (1 hectare)",
+                "Homes in every 100 × 100 m (1 hectare)",
+            ),
             maybe(t.density, "metre"),
         ),
     ];
+    if let (Some(date), Some(off), Some(trade)) = (&homes.recent, t.off, t.trade) {
+        let on = say("Residências com luz ligada", "Homes with the power on");
+        let newest = [
+            vec![
+                text(&format!("{on} ({})", day(date, pt)), "bold"),
+                number(t.total.round(), "int"),
+            ],
+            line(
+                say("Residências com luz desligada", "Homes with the power off"),
+                number(off.round(), "int"),
+            ),
+            line(
+                say(
+                    "Comércio e indústria com luz ligada",
+                    "Businesses with the power on",
+                ),
+                number(trade.round(), "int"),
+            ),
+        ];
+        rows.splice(4..4, newest);
+    }
     if let Some(m) = t.length_m {
         rows.push(line(
             say("Extensão das ruas (m)", "Length of the streets (m)"),
@@ -269,8 +330,8 @@ pub fn sheets(
             "Collected in 2022: what was built later is not here. Neighbourhoods are as the census taker noted them.",
         ),
         say(
-            "Área das quadras: contorno das portas mais 8 m, até o meio da rua. É aproximada, e a densidade também.",
-            "Area of the blocks: the outline of the front doors plus 8 m, to the middle of the street. It is approximate, and so is the density.",
+            "Área das quadras: o contorno oficial do IBGE (Base de Faces de Logradouros 2022); onde falta, o contorno das portas.",
+            "Area of the blocks: IBGE's own outline (street faces of 2022); where it is missing, the outline of the front doors.",
         ),
         say(
             "Moradores e renda: médias do setor censitário aplicadas aos domicílios daqui.",
@@ -278,6 +339,15 @@ pub fn sheets(
         ),
     ] {
         rows.push(vec![text(note, "note")]);
+    }
+    if homes.recent.is_some() {
+        rows.push(vec![text(
+            say(
+                "Luz ligada e desligada: unidades consumidoras residenciais da BDGD (ANEEL), contadas no poste e divididas entre os endereços em volta. Numa cidade ou bairro é a soma dos postes; numa quadra ou rua é aproximado. Casa sem medidor próprio não aparece, e as desligadas podem incluir ligações antigas.",
+                "Power on and off: residential customers in the BDGD (ANEEL), counted at the pole and shared among the addresses around it. For a city or a neighbourhood it is the sum of the poles; for a block or a street it is approximate. A home without its own meter is not there, and the ones off may include old connections.",
+            ),
+            "note",
+        )]);
     }
     let mut out = vec![Sheet {
         name: say("Resumo", "Summary").into(),
@@ -327,7 +397,7 @@ fn table(homes: &Homes, by: By, name: &str, chosen: &[u32], pt: bool) -> Sheet {
             (name, place, tally)
         })
         .collect();
-    found.sort_by(|a, b| b.2.homes.cmp(&a.2.homes).then_with(|| a.0.cmp(&b.0)));
+    found.sort_by(|a, b| b.2.total.total_cmp(&a.2.total).then_with(|| a.0.cmp(&b.0)));
     found.truncate(MOST_ROWS);
     let mut head = vec![
         text(
@@ -347,22 +417,29 @@ fn table(homes: &Homes, by: By, name: &str, chosen: &[u32], pt: bool) -> Sheet {
             "head",
         ),
     ];
-    let mut titles = vec![
-        say("Domicílios", "Homes"),
+    let live = homes.recent.is_some();
+    let mut titles = vec![say("Domicílios (2022)", "Homes (2022)")];
+    if live {
+        titles.extend([
+            say("Luz ligada", "Power on"),
+            say("Luz desligada", "Power off"),
+        ]);
+    }
+    titles.extend([
         say("Casas", "Houses"),
         say("Apartamentos", "Flats"),
         say("Comércio e serviços", "Shops and services"),
         say("Em construção", "Being built"),
-    ];
+    ]);
     titles.extend(if by == By::Street {
         [
             say("Extensão (m)", "Length (m)"),
-            say("Domicílios/100 m", "Homes/100 m"),
+            say("Casas/100 m", "Homes/100 m"),
         ]
     } else {
         [
             say("Área (ha)", "Area (ha)"),
-            say("Domicílios/ha", "Homes/ha"),
+            say("Casas em 100 × 100 m", "Homes in 100 × 100 m"),
         ]
     });
     if homes.census {
@@ -380,15 +457,19 @@ fn table(homes: &Homes, by: By, name: &str, chosen: &[u32], pt: bool) -> Sheet {
         } else {
             place
         };
-        let mut row = vec![
-            Cell::Text(name),
-            Cell::Text(place),
-            whole(t.homes),
+        let mut row = vec![Cell::Text(name), Cell::Text(place), whole(t.homes)];
+        if live {
+            row.extend([
+                number(t.total.round(), "int"),
+                number(t.off.unwrap_or(0.0).round(), "int"),
+            ]);
+        }
+        row.extend([
             whole(t.houses + t.condos),
             whole(t.flats),
             whole(t.shops),
             whole(t.sites),
-        ];
+        ]);
         if by == By::Street {
             row.extend([maybe(t.length_m, "metre"), maybe(along(&t), "metre")]);
         } else {
@@ -424,7 +505,8 @@ mod tests {
             .filter(|p| matches!(p.geom, Geom::Polygon(_)));
         assert_eq!(blocks.count(), 2);
         assert!(
-            doc.groups.contains(&"10–25 domicílios/ha".to_string()),
+            doc.groups
+                .contains(&"Baixa: 10 a 25 casas em 100 × 100 m".to_string()),
             "{:?}",
             doc.groups
         );

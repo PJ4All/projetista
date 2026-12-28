@@ -34,3 +34,32 @@ fn itauna_has_the_homes_the_census_counted() {
         }
     }
 }
+
+/// The homes on the power network of Itaúna, from ANEEL. It downloads about 1.6 GB the first time.
+#[test]
+#[ignore = "needs the network"]
+fn itauna_has_the_homes_the_distributor_feeds() {
+    let cache = std::env::temp_dir().join("projetista-homes-test");
+    let offer = homes::offer(&[3_133_808], &cache).expect("an offer");
+    println!("{offer:?}");
+    homes::fetch_recent(&[3_133_808], &cache).expect("the power network");
+    let itauna = homes::open(&[3_133_808], &cache).expect("the homes");
+    let all = itauna.count(&Pick::All, &Network::default());
+    println!(
+        "{:?} {} {:?} {:?}",
+        itauna.recent, all.total, all.off, all.trade
+    );
+    // The file of 2025-12-31 has 41,348 homes with the power on.
+    assert!(all.total > 40_000.0 && all.total < 50_000.0);
+    let mut apart: Vec<_> = itauna.rows(By::Hood, "");
+    apart.truncate(40);
+    for r in apart {
+        println!(
+            "{:<32} {:>6} {:>6.0} {:>5.0}",
+            r.name,
+            r.tally.homes,
+            r.tally.total,
+            r.tally.off.unwrap_or(0.0)
+        );
+    }
+}

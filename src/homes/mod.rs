@@ -5,9 +5,12 @@
 //! The homes are the addresses of the 2022 Census (IBGE's CNEFE), one record for each home, shop,
 //! school or building site, with the coordinate the census taker noted and the block it is in.
 
+mod ground;
 mod out;
 mod source;
 
+use crate::bdgd::power::Power;
+use ground::Face;
 pub use out::{document, sheets};
 pub use source::{Sector, towns};
 
@@ -34,7 +37,9 @@ pub mod kind {
     /// Being built or renovated.
     pub const SITE: u8 = 9;
     pub const RELIGIOUS: u8 = 10;
-    pub const ALL: usize = 11;
+    /// Homes on the power network where the Census found nobody.
+    pub const NEW: u8 = 11;
+    pub const ALL: usize = 12;
 }
 
 /// Homes in a hectare from which each class starts, and its colour on the map and in the files.
@@ -56,8 +61,8 @@ const NONE: u32 = u32::MAX;
 const EDGE: f64 = 8.0;
 /// Most shapes sent to the map at once.
 const MOST_SHAPES: usize = 1500;
-/// Most front doors marked for a choice.
-const MOST_SPOTS: usize = 8000;
+/// Most front doors sent to the map at once.
+const MOST_SPOTS: usize = 4000;
 
 /// One address of the Census. A municipality may have millions, so it is kept small.
 #[derive(Debug, Clone, Copy)]
@@ -70,6 +75,12 @@ struct Address {
     block: u32,
     sector: u32,
     number: u32,
+    /// The side of the block it is on.
+    face: u32,
+    /// Its share of the homes on the power network nearby, on and off, and of the businesses.
+    on: f32,
+    off: f32,
+    trade: f32,
     kind: u8,
 }
 
@@ -142,6 +153,11 @@ pub struct Tally {
     pub addresses: usize,
     /// Houses, flats and the other private homes.
     pub homes: usize,
+    /// The homes to show and compare: the ones with the power on, when that is known, or `homes`.
+    pub total: f64,
+    /// Homes with the power off, and businesses with it on.
+    pub off: Option<f64>,
+    pub trade: Option<f64>,
     pub houses: usize,
     pub condos: usize,
     pub flats: usize,
@@ -168,7 +184,7 @@ pub struct Tally {
     pub bounds: Option<[f64; 4]>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum By {
     Hood,
@@ -217,12 +233,15 @@ pub struct Row {
     pub tally: Tally,
 }
 
+/// A neighbourhood or a block on the map.
 #[derive(Debug, Clone, Serialize)]
 pub struct Shape {
-    /// The block, or none for a square of the map.
-    pub id: Option<u32>,
-    pub ring: Vec<Pt>,
-    pub homes: usize,
+    pub id: u32,
+    pub name: String,
+    pub rings: Vec<Vec<Pt>>,
+    /// Where its name goes.
+    pub at: Pt,
+    pub homes: f64,
     pub density: f64,
     pub class: usize,
 }
@@ -236,12 +255,28 @@ pub struct Door {
     pub others: usize,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct View {
-    /// Side of the squares in metres, when it is too far to see the blocks.
-    pub cell: Option<f64>,
+    /// What the shapes are: blocks, or neighbourhoods when it is too far to see the blocks.
+    pub by: By,
     pub shapes: Vec<Shape>,
-    pub doors: Vec<Door>,
+}
+
+/// How a choice is marked on the map.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Marks {
+    pub rings: Vec<Vec<Pt>>,
+    /// The sides of the blocks along a street.
+    pub lines: Vec<Vec<Pt>>,
+    /// Places without a block: the countryside.
+    pub spots: Vec<Pt>,
+}
+
+/// The ground of a neighbourhood.
+#[derive(Default)]
+struct Hood {
+    rings: Vec<Vec<Pt>>,
+    at: Pt,
 }
 
 /// Every address of one or more municipalities, ready to be counted.
@@ -249,12 +284,19 @@ pub struct Homes {
     pub towns: Vec<Town>,
     /// False when the people and the income could not be fetched.
     pub census: bool,
+    /// The day the homes on the power network are from, when they are counted.
+    pub recent: Option<String>,
     addresses: Vec<Address>,
     /// Name and town.
     hoods: Vec<(String, u32)>,
     /// Name and hood.
     streets: Vec<(String, u32)>,
     blocks: Vec<Block>,
+    /// The neighbourhood most of each block is in.
+    block_hoods: Vec<u32>,
+    /// The lines of each side of a block, and how many addresses it has.
+    faces: Vec<(Vec<Vec<Pt>>, u32)>,
+    grounds: std::sync::OnceLock<Vec<Hood>>,
     /// People in each home and income, by sector.
     sectors: Vec<(f64, Option<f64>)>,
     by_hood: Groups,
@@ -264,7 +306,39 @@ pub struct Homes {
     scale: Pt,
 }
 
-/// Reads the municipalities, fetching from IBGE what is not in the cache.
+/// The box of a municipality.
+fn town_box(code: u32, cache: &Path) -> Result<[f64; 4]> {
+    crate::cities::lookup(&[code], cache)
+        .first()
+        .and_then(|c| bounds(c.outline.iter().flatten().copied()))
+        .context("NETWORK: the outline of the city could not be fetched")
+}
+
+/// The newest count of the homes on the power network, and the bytes to download for it.
+pub fn offer(codes: &[u32], cache: &Path) -> Result<crate::bdgd::power::Offer> {
+    let mut all: Option<crate::bdgd::power::Offer> = None;
+    for &code in codes {
+        let one = crate::bdgd::power::offer(code, town_box(code, cache)?, cache)?;
+        // Neighbours share a distributor, and so the download.
+        all = Some(match all {
+            Some(before) if before.bytes >= one.bytes => before,
+            _ => one,
+        });
+    }
+    all.context("NO_TOWN: choose a city first")
+}
+
+/// Fetches the newest homes on the power network; the next [`open`] counts them.
+pub fn fetch_recent(codes: &[u32], cache: &Path) -> Result<()> {
+    let result = codes.iter().try_for_each(|&code| {
+        crate::bdgd::power::of_town(code, town_box(code, cache)?, cache).map(|_| ())
+    });
+    crate::bdgd::report("", 0, 0);
+    result
+}
+
+/// Reads the municipalities, fetching from IBGE what is not in the cache. The homes on the power
+/// network are counted when they were fetched before.
 pub fn open(codes: &[u32], cache: &Path) -> Result<Homes> {
     let result = open_all(codes, cache);
     crate::bdgd::report("", 0, 0);
@@ -279,6 +353,11 @@ fn open_all(codes: &[u32], cache: &Path) -> Result<Homes> {
     for &code in codes {
         files.push(source::addresses(code, cache)?);
     }
+    let kept = |&code| crate::bdgd::power::kept(code, cache);
+    let mut power: Vec<Power> = codes.iter().filter_map(kept).collect();
+    if power.len() < codes.len() {
+        power.clear(); // one city of 2025 beside one of 2022 would not compare
+    }
     let mut builder = Builder {
         census: true,
         ..Default::default()
@@ -290,9 +369,14 @@ fn open_all(codes: &[u32], cache: &Path) -> Result<Homes> {
             builder.census = false;
             HashMap::new()
         });
+        // Without the official blocks, they are drawn from the front doors.
+        let faces = source::faces(code, cache).unwrap_or_else(|error| {
+            eprintln!("blocks: {error:#}");
+            Vec::new()
+        });
         crate::bdgd::report("homes_read", 0, 0);
         let mut zip = zip::ZipArchive::new(std::fs::File::open(file)?)?;
-        builder.read(zip.by_index(0)?, &sectors)?;
+        builder.read(zip.by_index(0)?, &sectors, faces)?;
     }
     let towns = crate::cities::lookup(codes, cache)
         .into_iter()
@@ -303,7 +387,7 @@ fn open_all(codes: &[u32], cache: &Path) -> Result<Homes> {
             outline: c.outline,
         })
         .collect();
-    builder.finish(towns)
+    builder.finish(towns, power)
 }
 
 /// The municipalities a network goes through.
@@ -374,10 +458,31 @@ struct Builder {
     street_ids: Names<(u32, Vec<u8>)>,
     block_ids: Names<(u32, u32)>,
     sector_ids: Names<u64>,
+    face_ids: Names<(u32, u32)>,
+    faces: Vec<(Vec<Vec<Pt>>, u32)>,
+    /// The sides of each block.
+    sides: HashMap<u32, Vec<Vec<Pt>>>,
 }
 
 impl Builder {
-    fn read(&mut self, from: impl Read, census: &HashMap<u64, Sector>) -> Result<()> {
+    fn sector(&mut self, code: u64, census: &HashMap<u64, Sector>, usual: f64) -> u32 {
+        self.sector_ids.id(code, || {
+            let known = census.get(&code).copied().unwrap_or_default();
+            let each = if known.homes > 0 {
+                f64::from(known.people) / f64::from(known.homes)
+            } else {
+                usual
+            };
+            self.sectors.push((each, known.income.map(f64::from)));
+        })
+    }
+
+    fn read(
+        &mut self,
+        from: impl Read,
+        census: &HashMap<u64, Sector>,
+        faces: Vec<Face>,
+    ) -> Result<()> {
         let town = self.towns;
         self.towns += 1;
         let (people, homes) = census.values().fold((0_u64, 0_u64), |(p, h), s| {
@@ -408,6 +513,7 @@ impl Builder {
             lon,
             species,
             dwelling,
+            face,
         ] = [
             "COD_SETOR",
             "NUM_QUADRA",
@@ -420,10 +526,12 @@ impl Builder {
             "LONGITUDE",
             "COD_ESPECIE",
             "COD_TIPO_ESPECI",
+            "NUM_FACE",
         ]
         .map(find);
         let columns = [
-            sector?, block?, hood?, title?, first?, name?, number?, lat?, lon?, species?, dwelling?,
+            sector?, block?, hood?, title?, first?, name?, number?, lat?, lon?, species?,
+            dwelling?, face?,
         ];
         let mut row = csv::ByteRecord::new();
         while csv.read_byte_record(&mut row)? {
@@ -439,6 +547,7 @@ impl Builder {
                 lon,
                 species,
                 dwelling,
+                face,
             ] = columns.map(|i| row.get(i).unwrap_or_default().trim_ascii());
             let degrees = |text: &[u8]| -> Option<i32> {
                 let v: f64 = std::str::from_utf8(text).ok()?.parse().ok()?;
@@ -479,21 +588,27 @@ impl Builder {
                 self.streets.push((titled(&whole), hood));
             });
             let code = source::sector_code(sector);
-            let sector = self.sector_ids.id(code, || {
-                let known = census.get(&code).copied().unwrap_or_default();
-                let each = if known.homes > 0 {
-                    f64::from(known.people) / f64::from(known.homes)
-                } else {
-                    usual
-                };
-                self.sectors.push((each, known.income.map(f64::from)));
-            });
+            let sector = self.sector(code, census, usual);
             // The countryside has no blocks: the Census writes 0.
             let block = match count(block) {
                 0 => NONE,
                 n => self.block_ids.id((sector, n), || {}),
             };
+            let face = if block == NONE {
+                NONE
+            } else {
+                self.face_ids.id((block, count(face)), || {
+                    self.faces.push(Default::default());
+                })
+            };
+            if let Some(face) = self.faces.get_mut(face as usize) {
+                face.1 += 1;
+            }
             self.addresses.push(Address {
+                on: 0.0,
+                off: 0.0,
+                trade: 0.0,
+                face,
                 lon,
                 lat,
                 hood,
@@ -504,26 +619,55 @@ impl Builder {
                 kind,
             });
         }
+        for side in faces {
+            let sector = self.sector(side.sector, census, usual);
+            let block = self.block_ids.id((sector, side.block), || {});
+            let face = self.face_ids.id((block, side.face), || {
+                self.faces.push(Default::default());
+            });
+            self.faces[face as usize].0.push(side.line.clone());
+            self.sides.entry(block).or_default().push(side.line);
+        }
         Ok(())
     }
 
-    fn finish(self, towns: Vec<Town>) -> Result<Homes> {
+    fn finish(mut self, towns: Vec<Town>, power: Vec<Power>) -> Result<Homes> {
         if self.addresses.is_empty() {
             bail!("NO_CENSUS: the Census has no addresses here");
         }
-        let addresses = self.addresses;
-        let middle =
-            addresses.iter().map(|a| f64::from(a.lat)).sum::<f64>() / addresses.len() as f64 / 1e6;
+        let middle = self.addresses.iter().map(|a| f64::from(a.lat)).sum::<f64>()
+            / self.addresses.len() as f64
+            / 1e6;
         let scale = (111_320.0 * middle.to_radians().cos(), 110_640.0);
-        let by_block = Groups::new(&addresses, self.block_ids.ids.len(), |a| a.block);
-        let blocks = (0..by_block.len() as u32)
+        let doors = Groups::new(&self.addresses, self.block_ids.ids.len(), |a| a.block);
+        let sides = std::mem::take(&mut self.sides);
+        let blocks: Vec<Block> = (0..doors.len() as u32)
             .map(|id| {
-                let doors = by_block.of(id).iter().map(|&i| addresses[i as usize].at());
-                outline(doors, scale)
+                let ids = doors.of(id).iter();
+                let doors: Vec<Pt> = ids.map(|&i| self.addresses[i as usize].at()).collect();
+                sides
+                    .get(&id)
+                    .and_then(|sides| official(sides, &doors, scale))
+                    .unwrap_or_else(|| outline(doors.into_iter(), scale))
+            })
+            .collect();
+        let recent = power.iter().map(|p| p.date.clone()).max();
+        for (town, power) in power.iter().enumerate() {
+            self.connect(town as u32, power, &blocks, scale);
+        }
+        let addresses = self.addresses;
+        let by_block = Groups::new(&addresses, blocks.len(), |a| a.block);
+        let block_hoods = (0..by_block.len() as u32)
+            .map(|id| {
+                let ids = by_block.of(id).iter();
+                most(ids.map(|&i| addresses[i as usize].hood))
+                    .first()
+                    .map_or(NONE, |h| h.0)
             })
             .collect();
         Ok(Homes {
             census: self.census,
+            recent,
             by_hood: Groups::new(&addresses, self.hoods.len(), |a| a.hood),
             by_street: Groups::new(&addresses, self.streets.len(), |a| a.street),
             by_block,
@@ -532,10 +676,155 @@ impl Builder {
             hoods: self.hoods,
             streets: self.streets,
             blocks,
+            block_hoods,
+            faces: self.faces,
+            grounds: Default::default(),
             sectors: self.sectors,
             scale,
         })
     }
+
+    /// Shares the homes on each pole among the addresses of the Census around it. Where there were
+    /// none, they are homes built since: they become an address of their own.
+    fn connect(&mut self, town: u32, power: &Power, blocks: &[Block], scale: Pt) {
+        /// Metres from a pole to the homes it feeds, and to the farthest one it may.
+        const NEAR: f64 = 45.0;
+        const FAR: f64 = 120.0;
+        type Place = rstar::primitives::GeomWithData<[f64; 2], u32>;
+        let flat = |lon: f64, lat: f64| [lon * scale.0, lat * scale.1];
+        let tree = |homes: bool| -> rstar::RTree<Place> {
+            let wanted = |a: &Address| !homes || a.is_home();
+            let places = self.addresses.iter().enumerate().filter(|(_, a)| wanted(a));
+            rstar::RTree::bulk_load(
+                places
+                    .map(|(i, a)| {
+                        let p = a.at();
+                        Place::new(flat(p.0, p.1), i as u32)
+                    })
+                    .collect(),
+            )
+        };
+        let (homes, all) = (tree(true), tree(false));
+        let known: HashMap<String, u32> = self
+            .hoods
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.1 == town)
+            .map(|(i, h)| (plain(&h.0), i as u32))
+            .collect();
+        for spot in &power.spots {
+            let p = flat(spot.lon, spot.lat);
+            let reach = homes.nearest_neighbor(p).map_or(f64::MAX, |n| {
+                let g = n.geom();
+                (g[0] - p[0]).hypot(g[1] - p[1])
+            });
+            if spot.on + spot.off > 0 && reach <= FAR {
+                let reach = if reach <= NEAR { NEAR } else { reach + 15.0 };
+                let near: Vec<u32> = homes
+                    .locate_within_distance(p, reach * reach)
+                    .map(|n| n.data)
+                    .collect();
+                let share = |n: u32| (f64::from(n) / near.len() as f64) as f32;
+                for &i in &near {
+                    let a = &mut self.addresses[i as usize];
+                    a.on += share(spot.on);
+                    a.off += share(spot.off);
+                }
+            }
+            let Some(nearest) = all.nearest_neighbor(p) else {
+                continue;
+            };
+            let g = nearest.geom();
+            let alone = (g[0] - p[0]).hypot(g[1] - p[1]) > FAR;
+            if !alone {
+                self.addresses[nearest.data as usize].trade += spot.shops as f32;
+            }
+            if spot.on + spot.off == 0 || reach <= FAR {
+                continue;
+            }
+            // Homes where there were none in 2022.
+            let like = self.addresses[nearest.data as usize];
+            let vague = matches!(
+                spot.hood.as_str(),
+                "" | "NA" | "0" | "AREA RURAL" | "ZONA RURAL"
+            );
+            let hood = match known.get(&plain(&spot.hood)) {
+                Some(&id) => id,
+                None if vague => like.hood,
+                None => {
+                    let hoods = &mut self.hoods;
+                    let name = spot.hood.as_bytes();
+                    self.hood_ids.id((town, name.to_vec()), || {
+                        hoods.push((titled(name), town));
+                    })
+                }
+            };
+            let streets = &mut self.streets;
+            let street = self.street_ids.id((hood, Vec::new()), || {
+                streets.push((String::new(), hood));
+            });
+            let here = (p[0], p[1]);
+            let block = blocks.iter().position(|b| {
+                let ring: Vec<Pt> = b
+                    .ring
+                    .iter()
+                    .filter(|q| {
+                        let q = flat(q.0, q.1);
+                        (q[0] - p[0]).abs() < 600.0 && (q[1] - p[1]).abs() < 600.0
+                    })
+                    .map(|q| (q.0 * scale.0, q.1 * scale.1))
+                    .collect();
+                ring.len() == b.ring.len() && ring.len() > 2 && ground::distance(&ring, here) < 15.0
+            });
+            self.addresses.push(Address {
+                lon: (spot.lon * 1e6).round() as i32,
+                lat: (spot.lat * 1e6).round() as i32,
+                hood,
+                street,
+                block: block.map_or(NONE, |b| b as u32),
+                sector: like.sector,
+                number: 0,
+                face: NONE,
+                on: spot.on as f32,
+                off: spot.off as f32,
+                trade: if alone { spot.shops as f32 } else { 0.0 },
+                kind: kind::NEW,
+            });
+        }
+    }
+}
+
+/// What appears most, first.
+fn most(all: impl Iterator<Item = u32>) -> Vec<(u32, usize)> {
+    let mut seen: HashMap<u32, usize> = HashMap::new();
+    for one in all {
+        *seen.entry(one).or_default() += 1;
+    }
+    let mut seen: Vec<(u32, usize)> = seen.into_iter().collect();
+    seen.sort_by_key(|s| (std::cmp::Reverse(s.1), s.0));
+    seen
+}
+
+/// A block as IBGE drew it, unless its front doors are somewhere else.
+fn official(sides: &[Vec<Pt>], doors: &[Pt], scale: Pt) -> Option<Block> {
+    let flat = |p: &Pt| (p.0 * scale.0, p.1 * scale.1);
+    let sides: Vec<Vec<Pt>> = sides.iter().map(|s| s.iter().map(flat).collect()).collect();
+    let ring = ground::ring(&sides);
+    let area = crate::geo::area(&ring);
+    let mut doors: Vec<Pt> = doors.iter().map(flat).collect();
+    doors.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    doors.dedup();
+    let near = doors.iter().filter(|&&d| ground::distance(&ring, d) < 30.0);
+    if area < 100.0 || near.count() * 10 < doors.len() * 6 {
+        return None;
+    }
+    Some(Block {
+        ring: ring
+            .into_iter()
+            .map(|p| (p.0 / scale.0, p.1 / scale.1))
+            .collect(),
+        area_ha: area / 1e4,
+    })
 }
 
 impl Homes {
@@ -547,12 +836,23 @@ impl Homes {
         }
     }
 
+    /// The homes an address stands for.
+    fn worth(&self, a: &Address) -> f64 {
+        if self.recent.is_some() {
+            f64::from(a.on)
+        } else {
+            f64::from(u8::from(a.is_home()))
+        }
+    }
+
     /// Adds up some addresses.
     fn tally(&self, ids: impl Iterator<Item = u32>) -> Tally {
         let mut counts = [0_usize; kind::ALL];
         let (mut people, mut income, mut with_income) = (0.0, 0.0, 0.0);
-        // For each block: its addresses here, and the homes among them.
-        let mut blocks: HashMap<u32, (u32, u32)> = HashMap::new();
+        let live = self.recent.is_some();
+        let (mut on, mut off, mut trade) = (0.0, 0.0, 0.0);
+        // For each block: its addresses here, and the homes to compare among them.
+        let mut blocks: HashMap<u32, (u32, f64)> = HashMap::new();
         let mut streets = std::collections::HashSet::new();
         let mut around = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
         for id in ids {
@@ -565,6 +865,9 @@ impl Homes {
                 around[2].max(a.lon),
                 around[3].max(a.lat),
             ];
+            on += f64::from(a.on);
+            off += f64::from(a.off);
+            trade += f64::from(a.trade);
             if a.is_home() {
                 let (each, earns) = self.sectors[a.sector as usize];
                 people += each;
@@ -576,7 +879,7 @@ impl Homes {
             if a.block != NONE {
                 let here = blocks.entry(a.block).or_default();
                 here.0 += 1;
-                here.1 += u32::from(a.is_home());
+                here.1 += self.worth(a);
             }
         }
         // A block that is only partly here gives only that part of its ground.
@@ -584,13 +887,17 @@ impl Homes {
         for (&block, &(here, homes)) in &blocks {
             let share = f64::from(here) / self.by_block.of(block).len() as f64;
             area_ha += self.blocks[block as usize].area_ha * share;
-            inside += f64::from(homes);
+            inside += homes;
         }
         let n = |k: u8| counts[k as usize];
-        let addresses = counts.iter().sum();
+        let addresses: usize = counts.iter().sum();
+        let homes: usize = counts[..=kind::OTHER_HOME as usize].iter().sum();
         Tally {
-            addresses,
-            homes: counts[..=kind::OTHER_HOME as usize].iter().sum(),
+            addresses: addresses - n(kind::NEW),
+            homes,
+            total: if live { on } else { homes as f64 },
+            off: live.then_some(off),
+            trade: live.then_some(trade),
             houses: n(kind::HOUSE),
             condos: n(kind::CONDO),
             flats: n(kind::FLAT),
@@ -628,7 +935,7 @@ impl Homes {
             Pick::Area { ring } => {
                 let flat: Vec<Pt> = ring.iter().map(|&p| self.flat(p)).collect();
                 tally.area_ha = crate::geo::area(&flat) / 1e4;
-                tally.density = (tally.area_ha > 0.0).then_some(tally.homes as f64 / tally.area_ha);
+                tally.density = (tally.area_ha > 0.0).then_some(tally.total / tally.area_ha);
             }
             _ => {}
         }
@@ -656,34 +963,153 @@ impl Homes {
         Some([w, s, e, n])
     }
 
-    /// What to draw over the map for a choice: the outlines of its blocks, or its front doors when
-    /// it is a street, along a network or in the countryside.
-    pub fn marks(&self, pick: &Pick, network: &Network) -> (Vec<&[Pt]>, Vec<Pt>) {
-        let by = match pick {
-            Pick::Some { by, .. } | Pick::Found { by, .. } => Some(*by),
-            Pick::Near { .. } => None,
-            Pick::All | Pick::Area { .. } => return Default::default(),
+    /// What to draw over the map for a choice.
+    pub fn marks(&self, pick: &Pick) -> Marks {
+        let (by, ids) = match pick {
+            Pick::Some { by, ids } => (*by, ids.clone()),
+            Pick::Found { by, q } => (*by, self.find(*by, q)),
+            _ => return Marks::default(),
         };
-        let chosen = self.chosen(pick, network);
-        let outlined = matches!(by, Some(By::Hood | By::Block));
-        let mut blocks: HashMap<u32, usize> = HashMap::new();
+        let mut marks = Marks::default();
         let mut spots = std::collections::BTreeSet::new();
-        for id in chosen {
-            let a = &self.addresses[id as usize];
-            if outlined && a.block != NONE {
-                *blocks.entry(a.block).or_default() += 1;
-            } else if spots.len() < MOST_SPOTS {
-                spots.insert((a.lon, a.lat));
+        for id in ids {
+            let ids = self.groups(by).of(id);
+            match by {
+                By::Hood => marks
+                    .rings
+                    .extend(self.grounds()[id as usize].rings.clone()),
+                By::Block => marks.rings.extend(self.block_ring(id).map(<[Pt]>::to_vec)),
+                By::Street => {
+                    for (face, here) in most(ids.iter().map(|&i| self.addresses[i as usize].face)) {
+                        // The odd address of a corner does not make the other street this one.
+                        if let Some((lines, all)) = self.faces.get(face as usize)
+                            && here * 2 >= *all as usize
+                        {
+                            marks.lines.extend(lines.iter().cloned());
+                        }
+                    }
+                }
+            }
+            for a in ids.iter().map(|&i| &self.addresses[i as usize]) {
+                if a.block == NONE && spots.len() < MOST_SPOTS {
+                    spots.insert((a.lon, a.lat));
+                }
             }
         }
-        // A block on the edge belongs to the neighbourhood most of it is in.
-        let rings = blocks
-            .into_iter()
-            .filter(|&(id, here)| here * 2 >= self.by_block.of(id).len())
-            .map(|(id, _)| self.blocks[id as usize].ring.as_slice())
-            .collect();
         let degrees = |p: (i32, i32)| (f64::from(p.0) / 1e6, f64::from(p.1) / 1e6);
-        (rings, spots.into_iter().map(degrees).collect())
+        marks.spots = spots.into_iter().map(degrees).collect();
+        marks
+    }
+
+    /// The ground of every neighbourhood, drawn the first time it is needed.
+    fn grounds(&self) -> &[Hood] {
+        self.grounds.get_or_init(|| {
+            let mut blocks: Vec<Vec<u32>> = vec![Vec::new(); self.hoods.len()];
+            for (block, &hood) in self.block_hoods.iter().enumerate() {
+                if hood != NONE && self.blocks[block].ring.len() > 2 {
+                    blocks[hood as usize].push(block as u32);
+                }
+            }
+            let workers = std::thread::available_parallelism().map_or(4, usize::from);
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let mut out: Vec<Hood> = Vec::new();
+            out.resize_with(blocks.len(), Hood::default);
+            let done = std::thread::scope(|scope| {
+                let work = || {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(blocks) = blocks.get(i) else {
+                            return mine;
+                        };
+                        mine.push((i, self.ground(blocks)));
+                    }
+                };
+                let all: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
+                let done = all.into_iter().filter_map(|w| w.join().ok());
+                done.flatten().collect::<Vec<_>>()
+            });
+            for (i, hood) in done {
+                out[i] = hood;
+            }
+            out
+        })
+    }
+
+    fn ground(&self, blocks: &[u32]) -> Hood {
+        let mut rings: Vec<(Vec<Pt>, [f64; 4])> = blocks
+            .iter()
+            .filter_map(|&b| {
+                let ring = &self.blocks[b as usize].ring;
+                let ring: Vec<Pt> = ring.iter().map(|&p| self.flat(p)).collect();
+                let around = bounds(ring.iter().copied())?;
+                Some((ring, around))
+            })
+            .collect();
+        // Blocks far from the others are drawn apart, not to make one coarse drawing of all.
+        let mut out: Vec<Vec<Pt>> = Vec::new();
+        while let Some(first) = rings.pop() {
+            let mut group = vec![first];
+            let mut at = 0;
+            while at < group.len() {
+                let b = group[at].1;
+                let near = |r: &(Vec<Pt>, [f64; 4])| {
+                    r.1[0] < b[2] + 40.0
+                        && r.1[2] > b[0] - 40.0
+                        && r.1[1] < b[3] + 40.0
+                        && r.1[3] > b[1] - 40.0
+                };
+                let (close, rest) = rings.into_iter().partition(near);
+                group.extend::<Vec<_>>(close);
+                rings = rest;
+                at += 1;
+            }
+            let group: Vec<&[Pt]> = group.iter().map(|g| g.0.as_slice()).collect();
+            out.extend(ground::around(&group));
+        }
+        out.sort_by(|a, b| crate::geo::area(b).total_cmp(&crate::geo::area(a)));
+        Hood {
+            at: out.first().map_or((0.0, 0.0), |r| self.degrees(center(r))),
+            rings: out
+                .into_iter()
+                .map(|r| r.into_iter().map(|p| self.degrees(p)).collect())
+                .collect(),
+        }
+    }
+
+    fn degrees(&self, p: Pt) -> Pt {
+        (p.0 / self.scale.0, p.1 / self.scale.1)
+    }
+
+    /// The neighbourhood, street or block at a point of the map.
+    pub fn at(&self, by: By, p: Pt) -> Option<(u32, String)> {
+        let id = match by {
+            By::Block => self.block_at(p)?,
+            By::Hood => {
+                Some(self.block_hoods[self.block_at(p)? as usize]).filter(|&h| h != NONE)?
+            }
+            By::Street => {
+                let p = self.flat(p);
+                let far = |a: &Address| {
+                    let q = self.flat(a.at());
+                    (q.0 - p.0).hypot(q.1 - p.1)
+                };
+                let named = self.addresses.iter().filter(|a| a.kind != kind::NEW);
+                let (away, a) = named
+                    .map(|a| (far(a), a))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))?;
+                (away < 80.0).then_some(a.street)?
+            }
+        };
+        Some((id, self.name(by, id).0))
+    }
+
+    /// The front doors of a choice that are in a box.
+    pub fn doors_of(&self, pick: &Pick, network: &Network, seen: [f64; 4]) -> Vec<Door> {
+        let mut ids = self.chosen(pick, network);
+        ids.retain(|&i| holds(&seen, self.addresses[i as usize].at()));
+        ids.truncate(MOST_SPOTS);
+        self.doors(ids)
     }
 
     /// The addresses of a choice, each once.
@@ -763,18 +1189,12 @@ impl Homes {
             By::Block => {
                 let ids = self.by_block.of(id);
                 let most = |key: fn(&Address) -> u32| {
-                    let mut seen: HashMap<u32, usize> = HashMap::new();
-                    for &i in ids {
-                        *seen.entry(key(&self.addresses[i as usize])).or_default() += 1;
-                    }
-                    let mut seen: Vec<(u32, usize)> = seen.into_iter().collect();
-                    seen.sort_by_key(|s| (std::cmp::Reverse(s.1), s.0));
-                    seen
+                    most(ids.iter().map(|&i| key(&self.addresses[i as usize])))
                 };
                 let mut names: Vec<&str> = Vec::new();
                 for (street, _) in most(|a| a.street) {
                     let name = self.streets[street as usize].0.as_str();
-                    if !names.contains(&name) && names.len() < 2 {
+                    if !name.is_empty() && !names.contains(&name) && names.len() < 2 {
                         names.push(name);
                     }
                 }
@@ -810,6 +1230,7 @@ impl Homes {
     fn rows_of(&self, by: By, ids: Vec<u32>) -> Vec<Row> {
         let mut rows: Vec<Row> = ids
             .into_iter()
+            .filter(|&id| !self.groups(by).of(id).is_empty())
             .map(|id| {
                 let (name, place) = self.name(by, id);
                 let mut tally = self.tally(self.groups(by).of(id).iter().copied());
@@ -825,8 +1246,10 @@ impl Homes {
             })
             .collect();
         rows.sort_by(|a, b| {
-            let key = |r: &Row| std::cmp::Reverse((r.tally.homes, r.tally.addresses));
-            key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
+            let by_total = b.tally.total.total_cmp(&a.tally.total);
+            by_total
+                .then(b.tally.addresses.cmp(&a.tally.addresses))
+                .then_with(|| a.name.cmp(&b.name))
         });
         rows
     }
@@ -846,79 +1269,58 @@ impl Homes {
             .map(|(id, _)| id as u32)
     }
 
-    /// What the map shows of a box: the blocks and, up close, the front doors; from far away,
-    /// squares with the homes in each.
-    pub fn view(&self, seen: [f64; 4], zoom: f64) -> View {
-        if zoom >= 14.0 {
+    /// What the map shows of a box: its neighbourhoods, or its blocks when asked and near enough.
+    pub fn view(&self, by: By, seen: [f64; 4], zoom: f64) -> View {
+        let meets = |ring: &[Pt]| {
+            bounds(ring.iter().copied()).is_some_and(|b| {
+                b[0] <= seen[2] && b[2] >= seen[0] && b[1] <= seen[3] && b[3] >= seen[1]
+            })
+        };
+        if by != By::Hood && zoom >= 14.0 {
             let ids: Vec<u32> = (0..self.blocks.len() as u32)
-                .filter(|&id| {
-                    self.blocks[id as usize]
-                        .ring
-                        .iter()
-                        .any(|&p| holds(&seen, p))
-                })
+                .filter(|&id| meets(&self.blocks[id as usize].ring))
+                .filter(|&id| !self.by_block.of(id).is_empty())
                 .take(MOST_SHAPES + 1)
                 .collect();
             if ids.len() <= MOST_SHAPES {
                 return View {
-                    cell: None,
-                    shapes: ids.into_iter().map(|id| self.shape(id)).collect(),
-                    doors: if zoom >= 17.0 {
-                        self.doors(self.which(|p| holds(&seen, p)))
-                    } else {
-                        Vec::new()
-                    },
+                    by: By::Block,
+                    shapes: ids
+                        .into_iter()
+                        .map(|id| self.shape(By::Block, id))
+                        .collect(),
                 };
             }
         }
-        // Squares of a round size, no smaller than 16 pixels.
-        let middle = (seen[1] + seen[3]) / 2.0;
-        let pixel = 156_543.0 * middle.to_radians().cos() / zoom.exp2();
-        let cell = [50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0]
-            .into_iter()
-            .find(|c| *c >= 16.0 * pixel)
-            .unwrap_or(20_000.0);
-        let (dx, dy) = (cell / self.scale.0, cell / self.scale.1);
-        let mut squares: HashMap<(i32, i32), usize> = HashMap::new();
-        for a in self.addresses.iter().filter(|a| a.is_home()) {
-            let p = a.at();
-            if holds(&seen, p) {
-                let place = ((p.0 / dx).floor() as i32, (p.1 / dy).floor() as i32);
-                *squares.entry(place).or_default() += 1;
-            }
-        }
-        let shapes = squares
-            .into_iter()
-            .map(|((x, y), homes)| {
-                let (w, s) = (f64::from(x) * dx, f64::from(y) * dy);
-                let density = homes as f64 / (cell * cell / 1e4);
-                Shape {
-                    id: None,
-                    ring: vec![(w, s), (w + dx, s), (w + dx, s + dy), (w, s + dy)],
-                    homes,
-                    density,
-                    class: class_of(density),
-                }
-            })
+        let mut shapes: Vec<Shape> = (0..self.hoods.len() as u32)
+            .filter(|&id| self.grounds()[id as usize].rings.iter().any(|r| meets(r)))
+            .map(|id| self.shape(By::Hood, id))
             .collect();
+        shapes.sort_by(|a, b| b.homes.total_cmp(&a.homes));
+        shapes.truncate(MOST_SHAPES);
         View {
-            cell: Some(cell),
+            by: By::Hood,
             shapes,
-            doors: Vec::new(),
         }
     }
 
-    fn shape(&self, id: u32) -> Shape {
-        let block = &self.blocks[id as usize];
-        let ids = self.by_block.of(id).iter();
-        let homes = ids
-            .filter(|&&i| self.addresses[i as usize].is_home())
-            .count();
-        let density = homes as f64 / block.area_ha;
+    fn shape(&self, by: By, id: u32) -> Shape {
+        let tally = self.tally(self.groups(by).of(id).iter().copied());
+        let density = tally.density.unwrap_or(0.0);
+        let (rings, at) = if by == By::Hood {
+            let hood = &self.grounds()[id as usize];
+            (hood.rings.clone(), hood.at)
+        } else {
+            let ring = &self.blocks[id as usize].ring;
+            let flat: Vec<Pt> = ring.iter().map(|&p| self.flat(p)).collect();
+            (vec![ring.clone()], self.degrees(center(&flat)))
+        };
         Shape {
-            id: Some(id),
-            ring: block.ring.clone(),
-            homes,
+            id,
+            name: self.name(by, id).0,
+            rings,
+            at,
+            homes: tally.total,
             density,
             class: class_of(density),
         }
@@ -929,6 +1331,9 @@ impl Homes {
         let mut at: HashMap<(i32, i32, u32, u32), (usize, usize)> = HashMap::new();
         for id in ids {
             let a = &self.addresses[id as usize];
+            if a.kind == kind::NEW {
+                continue;
+            }
             let here = at.entry((a.lon, a.lat, a.street, a.number)).or_default();
             if a.is_home() {
                 here.0 += 1;
@@ -954,6 +1359,37 @@ impl Homes {
             })
             .collect()
     }
+}
+
+/// A point inside an outline, for its name: its middle, or the widest place at that height.
+fn center(ring: &[Pt]) -> Pt {
+    let sum = ring
+        .iter()
+        .zip(ring.iter().cycle().skip(1))
+        .map(|(a, b)| (a.0 * b.1 - b.0 * a.1, a.0 + b.0, a.1 + b.1))
+        .fold((0.0, 0.0, 0.0), |s, (w, x, y)| {
+            (s.0 + w, s.1 + x * w, s.2 + y * w)
+        });
+    let middle = if sum.0.abs() > 1e-6 {
+        (sum.1 / (3.0 * sum.0), sum.2 / (3.0 * sum.0))
+    } else {
+        ring.first().copied().unwrap_or_default()
+    };
+    if ground::distance(ring, middle) == 0.0 {
+        return middle;
+    }
+    let mut cuts: Vec<f64> = ring
+        .iter()
+        .zip(ring.iter().cycle().skip(1))
+        .filter(|(a, b)| (a.1 > middle.1) != (b.1 > middle.1))
+        .map(|(a, b)| a.0 + (middle.1 - a.1) / (b.1 - a.1) * (b.0 - a.0))
+        .collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.as_chunks::<2>()
+        .0
+        .iter()
+        .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
+        .map_or(middle, |c| ((c[0] + c[1]) / 2.0, middle.1))
 }
 
 fn holds(b: &[f64; 4], p: Pt) -> bool {
@@ -1187,10 +1623,14 @@ impl Near {
 pub(crate) mod tests {
     use super::*;
 
-    const HEAD: &str = "COD_SETOR;NUM_QUADRA;DSC_LOCALIDADE;NOM_TIPO_SEGLOGR;NOM_TITULO_SEGLOGR;NOM_SEGLOGR;NUM_ENDERECO;LATITUDE;LONGITUDE;COD_ESPECIE;COD_TIPO_ESPECI";
+    const HEAD: &str = "COD_SETOR;NUM_QUADRA;DSC_LOCALIDADE;NOM_TIPO_SEGLOGR;NOM_TITULO_SEGLOGR;NOM_SEGLOGR;NUM_ENDERECO;LATITUDE;LONGITUDE;COD_ESPECIE;COD_TIPO_ESPECI;NUM_FACE";
 
     /// Two blocks of 100 m side by side in the Centro, one of them with a building, and a farm.
     pub(crate) fn sample() -> Homes {
+        sample_with(Vec::new(), Vec::new())
+    }
+
+    fn sample_with(faces: Vec<Face>, power: Vec<Power>) -> Homes {
         let (lon, lat) = (-44.576, -20.07);
         let scale = (111_320.0 * f64::to_radians(-20.07).cos(), 110_640.0);
         let mut csv = format!("{HEAD}\r\n");
@@ -1303,14 +1743,14 @@ pub(crate) mod tests {
             census: true,
             ..Default::default()
         };
-        builder.read(csv.as_bytes(), &census).expect("a CSV");
+        builder.read(csv.as_bytes(), &census, faces).expect("a CSV");
         let town = Town {
             code: 3_133_808,
             name: "Itaúna".into(),
             uf: "MG".into(),
             outline: vec![],
         };
-        builder.finish(vec![town]).expect("homes")
+        builder.finish(vec![town], power).expect("homes")
     }
 
     fn some(by: By, homes: &Homes, name: &str) -> Pick {
@@ -1445,26 +1885,110 @@ pub(crate) mod tests {
         assert_eq!(homes.count(&Pick::Near { reach: 1.0 }, &inside).homes, 22);
     }
 
+    fn metres(x: f64, y: f64) -> Pt {
+        let kx = 111_320.0 * f64::to_radians(-20.07).cos();
+        (-44.576 + x / kx, -20.07 + y / 110_640.0)
+    }
+
     #[test]
-    fn the_map_shows_squares_then_blocks_then_doors() {
+    fn the_map_shows_neighbourhoods_then_blocks() {
         let homes = sample();
         let near = [-44.59, -20.08, -44.56, -20.06];
-        let far = homes.view(near, 12.0);
-        assert!(far.cell.is_some() && far.doors.is_empty());
-        assert_eq!(far.shapes.iter().map(|s| s.homes).sum::<usize>(), 33);
-        let blocks = homes.view(near, 15.0);
-        assert_eq!(
-            (blocks.cell, blocks.shapes.len(), blocks.doors.len()),
-            (None, 2, 0)
-        );
-        let doors = homes.view(near, 18.0).doors;
+        // The second block has as many addresses of each: the first noted wins.
+        for (by, zoom) in [(By::Hood, 18.0), (By::Block, 12.0)] {
+            let far = homes.view(by, near, zoom);
+            assert_eq!((far.by, far.shapes.len()), (By::Hood, 1));
+            assert_eq!(far.shapes[0].name, "Centro");
+            assert_eq!(far.shapes[0].rings.len(), 1);
+        }
+        let blocks = homes.view(By::Block, near, 15.0);
+        assert_eq!((blocks.by, blocks.shapes.len()), (By::Block, 2));
+        assert_eq!(blocks.shapes.iter().map(|s| s.homes).sum::<f64>(), 33.0);
+        let doors = homes.doors_of(&Pick::All, &Network::default(), near);
         let building = doors
             .iter()
             .find(|d| d.homes == 11)
             .expect("the building is one door");
         assert_eq!(building.name, "Rua Silva Jardim, 110");
-        assert_eq!(homes.block_at((-44.5755, -20.0695)), blocks.shapes[0].id);
+        assert_eq!(
+            homes.block_at(metres(50.0, 50.0)),
+            Some(blocks.shapes[0].id)
+        );
         assert_eq!(homes.block_at((-44.5, -20.0)), None);
+        let at = |by, x, y| homes.at(by, metres(x, y)).map(|a| a.1);
+        assert_eq!(at(By::Hood, 50.0, 50.0).as_deref(), Some("Centro"));
+        assert_eq!(
+            at(By::Street, 50.0, 95.0).as_deref(),
+            Some("Rua Silva Jardim")
+        );
+        assert_eq!(at(By::Street, 50.0, 900.0), None);
+    }
+
+    #[test]
+    fn blocks_are_as_ibge_drew_them() {
+        let side = |sector, a: (f64, f64), b: (f64, f64)| Face {
+            sector,
+            block: 1,
+            face: 1,
+            line: vec![metres(a.0, a.1), metres(b.0, b.1)],
+        };
+        let square = |sector, x: f64, y: f64| {
+            let (e, n) = (x + 110.0, y + 110.0);
+            vec![
+                side(sector, (x, y), (e, y)),
+                side(sector, (e, y), (e, n)),
+                side(sector, (x, n), (e, n)),
+                side(sector, (x, n), (x, y)),
+            ]
+        };
+        // The first around its doors, the second drawn somewhere else.
+        let mut faces = square(313_380_805_000_001, -5.0, -5.0);
+        faces.extend(square(313_380_805_000_002, 3000.0, 3000.0));
+        let homes = sample_with(faces, Vec::new());
+        assert!((homes.blocks[0].area_ha - 1.21).abs() < 1e-3);
+        assert_eq!(homes.blocks[0].ring.len(), 4);
+        assert!(homes.blocks[1].ring.len() > 4);
+    }
+
+    #[test]
+    fn homes_on_the_power_network_go_to_the_addresses_around() {
+        let spot = |x, y, on, off, shops, hood: &str| {
+            let (lon, lat) = metres(x, y);
+            crate::bdgd::power::Spot {
+                lon,
+                lat,
+                on,
+                off,
+                shops,
+                hood: hood.into(),
+            }
+        };
+        let power = Power {
+            date: "2025-12-31".into(),
+            items: vec![],
+            spots: vec![
+                spot(50.0, -5.0, 12, 3, 1, "CENTRO"),
+                spot(170.0, 105.0, 20, 0, 0, "LOURDES"),
+                spot(2000.0, 2000.0, 7, 1, 0, "RESIDENCIAL NOVO"),
+            ],
+        };
+        let homes = sample_with(Vec::new(), vec![power]);
+        assert_eq!(homes.recent.as_deref(), Some("2025-12-31"));
+        let none = Network::default();
+        let all = homes.count(&Pick::All, &none);
+        assert!((all.total - 39.0).abs() < 1e-3, "{}", all.total);
+        assert!((all.off.unwrap() - 4.0).abs() < 1e-3);
+        assert_eq!((all.homes, all.addresses, all.trade), (34, 47, Some(1.0)));
+        // A neighbourhood that did not exist in 2022.
+        let new = &homes.rows(By::Hood, "novo")[0];
+        assert_eq!(
+            (new.name.as_str(), new.tally.homes),
+            ("Residencial Novo", 0)
+        );
+        assert_eq!(new.tally.total, 7.0);
+        let ids = vec![homes.block_at(metres(50.0, 50.0)).unwrap()];
+        let block = homes.count(&Pick::Some { by: By::Block, ids }, &none);
+        assert!((block.total - 12.0).abs() < 1e-3, "{}", block.total);
     }
 
     #[test]

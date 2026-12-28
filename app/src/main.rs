@@ -58,12 +58,12 @@ fn err(e: impl std::fmt::Display) -> ApiError {
 /// the window's thread so the interface stays responsive.
 #[tauri::command]
 async fn api(state: State<'_, App>, route: String, body: Value) -> Result<Value, ApiError> {
-    // Answered without the session, which a running search holds.
-    if let Some(out) = unlocked(&route) {
-        return Ok(out);
-    }
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // Answered without the session, which a running search holds.
+        if let Some(out) = unlocked(&route, &body) {
+            return out;
+        }
         session
             .lock()
             .unwrap_or_else(|e| e.into_inner())

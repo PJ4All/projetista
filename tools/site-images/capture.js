@@ -7,7 +7,8 @@
 // The cables and the company are made up. The public data around them is kept here, so the pictures
 // come out the same every time: `poles.json` is what the program answers for `network.kml`, with poles
 // from ANEEL's BDGD (whose whole file has 180 MB), and `map-data.tar.xz` has the streets,
-// © OpenStreetMap contributors, and the addresses of the 2022 Census, from IBGE.
+// © OpenStreetMap contributors, the addresses and blocks of the 2022 Census, from IBGE,
+// and the count of homes on the power network, from ANEEL.
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path');
 const {chromium} = require('playwright'), sharp = require('sharp');

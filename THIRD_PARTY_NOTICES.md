@@ -66,7 +66,7 @@ The app uses the operating system's web view: Microsoft Edge WebView2 on Windows
 - **Poles (Poles tool):** the map of distributors by municipality (ANEEL SIGEL) and each distributor's BDGD (Base de Dados Geográfica da Distribuidora), public data published by ANEEL.
 - **Streets (Poles tool):** OpenStreetMap through the Overpass API. Data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright).
 - **City names and limits (Poles tool):** [IBGE](https://servicodados.ibge.gov.br/api/docs) localities and mesh APIs, public data of the Brazilian Institute of Geography and Statistics.
-- **Homes (Homes tool):** IBGE, 2022 Census: [CNEFE](https://www.ibge.gov.br/estatisticas/sociais/populacao/38734-cadastro-nacional-de-enderecos-para-fins-estatisticos.html) (national address file for statistical purposes) and totals by census sector, public data of the Brazilian Institute of Geography and Statistics.
+- **Homes (Homes tool):** IBGE, 2022 Census: [CNEFE](https://www.ibge.gov.br/estatisticas/sociais/populacao/38734-cadastro-nacional-de-enderecos-para-fins-estatisticos.html) (national address file for statistical purposes), street faces and totals by census sector, public data of the Brazilian Institute of Geography and Statistics. ANEEL, BDGD: low-voltage customers, public data without names.
 - **Map backgrounds:**
   - Esri World Imagery (© Esri, Maxar, Earthstar Geographics and the GIS user community), with the Esri World Transportation and World Boundaries and Places reference layers;
   - Esri World Street Map, World Light Gray Canvas and World Topographic Map (© Esri, HERE, Garmin, OpenStreetMap contributors and the GIS user community).

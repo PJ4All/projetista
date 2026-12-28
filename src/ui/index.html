@@ -688,11 +688,27 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
 .homes-row .n small{display:block;font-weight:400;font-size:11.5px;color:var(--muted)}
 .homes-tools{display:flex;gap:8px}.homes-tools input{flex:1;min-width:0}.homes-tools select{flex:0 0 128px;width:128px}
 .homes-files{display:flex;gap:8px;margin-top:10px}.homes-files .btn{flex:1;padding:0 8px}
-#homes-legend{position:absolute;right:0;top:0;z-index:800;width:auto;min-width:150px;padding:10px 14px}
-#homes-legend b{display:block;font-size:12px;margin-bottom:5px}
-#homes-legend div{display:flex;align-items:center;gap:8px;font-size:12px;line-height:1.7;font-variant-numeric:tabular-nums}
-#homes-legend i{width:14px;height:14px;border-radius:4px;background:var(--c);box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
-#homes-legend small{display:block;color:var(--muted);font-size:11.5px;margin-top:5px;max-width:170px;line-height:1.35}
+#homes-legend{position:absolute;right:0;top:0;z-index:800;width:auto;padding:12px 14px}
+#homes-legend b{display:block;font-size:12.5px;margin-bottom:6px}
+#homes-legend div{display:flex;align-items:center;gap:8px;font-size:12px;line-height:1.75}
+#homes-legend div span+span{margin-left:auto;padding-left:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+#homes-legend i,.homes-row i{width:14px;height:14px;border-radius:4px;background:var(--c);box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
+#homes-legend i.dot{width:11px;height:11px;margin:0 1.5px;border-radius:50%;box-shadow:0 0 0 1px #14161d}
+#homes-legend small{display:block;color:var(--muted);font-size:11.5px;margin-top:6px;max-width:190px;line-height:1.4}
+.homes-row i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
+.homes-now .cap{font-size:12px;color:var(--muted)}
+.homes-now details{margin-top:8px}.homes-now summary{font-size:12.5px;font-weight:600;cursor:pointer;color:var(--muted);padding:3px 0}
+.homes-newer{flex:0 0 auto;margin:10px var(--px) 0;padding:10px 12px;border-radius:12px;background:var(--acc-soft);font-size:12.5px;line-height:1.45}
+.homes-newer .btn{margin-top:8px}.homes-newer .pbar{margin-top:8px}
+/* In a low window the whole count scrolls, over the buttons that stay at the bottom. */
+#homes-work{overflow:hidden auto}
+#homes-tab-list{flex:1 0 260px;min-height:0}#homes-tab-near:not([hidden]){flex:1 0 auto}
+#homes-work .work-foot{position:sticky;bottom:0;z-index:2;background:var(--solid)}
+@media (max-width:1250px){#homes-legend{top:52px}}
+.homes-tag{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;text-align:center;font:600 12px/1.25 var(--sans,inherit);color:#14161d;background:rgba(255,255,255,.92);border-radius:8px;padding:3px 8px;box-shadow:0 1px 4px rgba(0,0,0,.35);pointer-events:none}
+.homes-tag small{display:block;font-weight:500;font-size:11px;color:#4b5563}
+.homes-tag.n{background:none;box-shadow:none;padding:0;color:#fff;font-size:13px;text-shadow:0 0 3px #000,0 0 3px #000,0 1px 2px #000}
+.homes-tag.on{background:#1d4ed8;color:#fff}.homes-tag.on small{color:#dbeafe}
 /* ---------- many files, company, reading aids */
 .batch{list-style:none;margin:10px 0 0;padding:0;max-height:320px;overflow:auto}
 .batch:empty{display:none}
@@ -1085,6 +1101,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
   <div class="tool-strip" id="homes-tools" role="toolbar" hidden>
     <button type="button" data-tool="area" id="homes-draw" aria-pressed="false" data-i18n-title="homes.draw_t"><i data-icon="pentagon"></i><span data-i18n="homes.draw">Draw an area</span></button>
     <button type="button" id="homes-clear" data-i18n-title="homes.clear_t"><i data-icon="rotate-ccw"></i><span data-i18n="homes.clear">Whole city</span></button>
+    <button type="button" id="homes-each" aria-pressed="false" data-i18n-title="homes.each_t"><i data-icon="map-pin"></i><span data-i18n="homes.each">Addresses</span></button>
     <span class="spin" id="homes-busy" hidden></span>
   </div>
   <div class="panel glass">
@@ -1115,6 +1132,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
         <button class="iconbtn" id="homes-new" data-i18n-title="homes.other"><i data-icon="folder-open"></i></button>
       </div>
       <div class="homes-now" id="homes-now" aria-live="polite"></div>
+      <div class="homes-newer" id="homes-newer" hidden></div>
       <div class="tabs" id="homes-tabs" role="tablist">
         <button type="button" role="tab" id="homes-by-hood" aria-controls="homes-tab-list" data-tab="hood" data-i18n="homes.hoods">Neighbourhoods</button>
         <button type="button" role="tab" id="homes-by-street" aria-controls="homes-tab-list" data-tab="street" data-i18n="homes.streets">Streets</button>

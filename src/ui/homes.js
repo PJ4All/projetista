@@ -10,11 +10,18 @@ const homes = {
   pick: {kind: 'all'}, // what is counted, as Rust takes it
   name: '',            // and how it is called
   tally: null, tab: 'hood', rows: [], names: new Map(), reach: 50, drawing: null, turn: 0,
+  each: false,         // whether every address is on the map
+  marks: null, offer: null,
 };
 const homesNumber = (value, digits = 0) => Number(value).toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en', {maximumFractionDigits: digits});
 const homesTown = town => town.uf ? `${town.name} – ${town.uf}` : town.name;
 const homesTitle = () => homes.open.towns.map(homesTown).join(', ');
 const homesPoint = ([lon, lat]) => [lat, lon];
+const homesDay = date => { const [y, m] = date.split('-').map(Number); return new Date(y, m - 1, 15).toLocaleDateString(LANG === 'pt' ? 'pt-BR' : 'en', {month: 'long', year: 'numeric'}); };
+// What the map shows and a click counts: neighbourhoods, streets or blocks, as in the list.
+const homesBy = () => homes.tab === 'near' ? 'block' : homes.tab;
+const homesClass = density => homes.open.classes.reduce((at, c, i) => density >= c.from ? i : at, 0);
+const homesWord = density => t('homes.class_' + homesClass(density));
 const homesBox = b => L.latLngBounds([b[1], b[0]], [b[3], b[2]]);
 
 // ------------------------------------------------------------------ opening
@@ -26,12 +33,13 @@ async function homesOpen(body) {
     homesStopDrawing(); homes.names.clear();
     homes.open = j; homes.near = null;
     $('#homes-start').hidden = true; $('#homes-work').hidden = $('#homes-tools').hidden = $('#homes-legend').hidden = false;
-    $('#homes-res').classList.remove('show'); $('#homes-find').value = '';
+    $('#homes-res').classList.remove('show'); $('#homes-find').value = ''; homes.shown = []; homes.view = null;
     const one = j.towns.length === 1 && j.towns[0];
     if (one && settings.recent) store.set('homes', [{code: one.code, name: one.name, uf: one.uf}, ...store.get('homes', []).filter(x => x.code !== one.code)].slice(0, 4));
     if (!homesView.ensure()) return;
     homesWire();
     homesView.el.querySelector('.map-empty')?.remove();
+    homes.offer = null; homesOffer();
     homesDrawFile();
     const file = j.network.lines.length || j.network.areas.length;
     homes.tab = file ? 'near' : homes.tab === 'near' ? 'hood' : homes.tab;
@@ -99,7 +107,7 @@ async function homesPick(pick, name, fit) {
     homes.tally = j.tally;
     if (pick.kind === 'near') homes.near = j.tally;
     if (pick.kind === 'area') homes.name = t('homes.area', {ha: homesNumber(j.tally.area_ha, 1)});
-    homesMark(j); homesPaintNow();
+    homes.marks = j.marks; homesMark(); homesPaintNow(); homesPaintMap(); homesEach();
     if (fit && j.tally.box) homesView.fitTo(homesBox(j.tally.box));
   } catch (e) { if (turn === homes.turn) toast(e.message, true); } finally { if (turn === homes.turn) $('#homes-busy').hidden = true; }
 }
@@ -119,22 +127,69 @@ const homesNearSoon = latest(() => homes.open && homesNear(false));
 
 // ------------------------------------------------------------------ the panel
 const homesCell = (label, value, title = '') => `<div${title ? ` title="${esc(title)}"` : ''}><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
-const homesPer100 = x => x.length_m >= 50 ? x.homes / x.length_m * 100 : null;
+const homesPer100 = x => x.length_m >= 50 ? x.total / x.length_m * 100 : null;
 function homesPaintNow() {
-  const x = homes.tally, all = homes.pick.kind === 'all';
+  const x = homes.tally, all = homes.pick.kind === 'all', {recent, census} = homes.open;
   if (!x) { $('#homes-now').innerHTML = ''; return; }
-  const cells = [homesCell(t('homes.houses'), homesNumber(x.houses + x.condos)), homesCell(t('homes.flats'), homesNumber(x.flats))];
-  if (x.length_m !== null) cells.push(homesCell(t('homes.per100'), homesPer100(x) === null ? '—' : homesNumber(homesPer100(x), 1), t('homes.per100_t')));
-  else cells.push(homesCell(t('homes.density'), x.density === null ? '—' : homesNumber(x.density, 1), t('homes.density_t')));
-  if (homes.open.census) cells.push(homesCell(t('homes.people'), homesNumber(x.people), t('homes.people_t')), homesCell(t('homes.income'), x.income === null ? '—' : 'R$ ' + homesNumber(x.income), t('homes.income_t')));
-  cells.push(homesCell(t('homes.shops'), homesNumber(x.shops)));
-  if (x.sites) cells.push(homesCell(t('homes.sites'), homesNumber(x.sites)));
+  const main = [], profile = [];
+  if (x.length_m !== null) main.push(homesCell(t('homes.per100'), homesPer100(x) === null ? '—' : homesNumber(homesPer100(x)), t('homes.per100_t')));
+  else main.push(homesCell(t('homes.density'), x.density === null ? '—' : homesWord(x.density), x.density === null ? '' : t('homes.density_t', {n: homesNumber(x.density)})));
+  if (recent) main.push(homesCell(t('homes.off'), homesNumber(x.off), t('homes.off_t')), homesCell(t('homes.trade'), homesNumber(x.trade), t('homes.trade_t')));
+  profile.push(homesCell(t('homes.houses'), homesNumber(x.houses + x.condos)), homesCell(t('homes.flats'), homesNumber(x.flats)));
+  if (census) profile.push(homesCell(t('homes.people'), homesNumber(x.people), t('homes.people_t')), homesCell(t('homes.income'), x.income === null ? '—' : 'R$ ' + homesNumber(x.income), t('homes.income_t')));
+  profile.push(homesCell(t('homes.shops'), homesNumber(x.shops)), homesCell(t('homes.sites'), homesNumber(x.sites)));
+  const open = homes.profile ?? (!recent && innerHeight > 800);
   $('#homes-now').innerHTML = `<div class="what" title="${esc(homes.name)}">${esc(all ? t('homes.all') : homes.name || t('homes.no_name'))}</div>
-    <div class="big"><b>${homesNumber(x.homes)}</b><span class="muted">${esc(t('homes.homes'))}</span></div><div class="cb">${cells.join('')}</div>`;
+    <div class="big"><b>${homesNumber(x.total)}</b><span class="muted">${esc(t('homes.homes'))}</span></div>
+    <div class="cap">${esc(recent ? t('homes.when', {d: homesDay(recent)}) : t('homes.when_census'))}</div>
+    <div class="cb">${main.join('')}</div>
+    <details ${open ? 'open' : ''}><summary>${esc(t(recent ? 'homes.profile_n' : 'homes.profile', {n: homesNumber(x.homes)}))}</summary><div class="cb">${profile.join('')}</div></details>`;
+  $('#homes-now details').ontoggle = e => { homes.profile = e.target.open; };
   $('#homes-clear').disabled = all;
   const {metres, lines} = homes.open.network;
-  if (homes.near) $('#homes-near-stats').innerHTML = [homesCell(t('homes.passed'), homesNumber(homes.near.homes))].concat(lines.length
-    ? [homesCell(t('homes.cable'), poleMetres(metres)), homesCell(t('homes.per_km'), metres ? homesNumber(homes.near.homes / metres * 1000) : '—')] : []).join('');
+  if (homes.near) $('#homes-near-stats').innerHTML = [homesCell(t('homes.passed'), homesNumber(homes.near.total))].concat(lines.length
+    ? [homesCell(t('homes.cable'), poleMetres(metres)), homesCell(t('homes.per_km'), metres ? homesNumber(homes.near.total / metres * 1000) : '—')] : []).join('');
+}
+// The homes on the power network are newer than the Census, but come in a big file: it is offered.
+async function homesOffer() {
+  const box = $('#homes-newer'), mine = homes.open;
+  box.hidden = true;
+  let offer;
+  try { offer = await api('homes/offer', {codes: mine.towns.map(x => x.code)}); } catch (e) { return; } // no internet, or no distributor
+  if (homes.open !== mine || !offer.date || (mine.recent && mine.recent >= offer.date)) return;
+  homes.offer = offer; homesPaintOffer();
+}
+function homesPaintOffer() {
+  const box = $('#homes-newer'), {offer} = homes;
+  box.hidden = !offer;
+  if (!offer || homes.fetching) return;
+  const size = offer.bytes > 1e9 ? homesNumber(offer.bytes / 1e9, 1) + ' GB' : homesNumber(Math.max(1, offer.bytes / 1e6)) + ' MB';
+  box.innerHTML = `<div>${esc(t('homes.newer', {d: homesDay(offer.date)}))}${offer.bytes ? ' ' + esc(t('homes.newer_size', {s: size})) : ''}</div><button type="button" class="btn block" id="homes-fetch">${icon('download')}<span>${esc(t('homes.newer_go'))}</span></button>`;
+  $('#homes-fetch').onclick = homesFetch;
+}
+async function homesFetch() {
+  const box = $('#homes-newer'), mine = homes.open;
+  homes.fetching = true;
+  box.innerHTML = `<div class="pbar"><div class="pbar-label"><span role="status"></span><b></b></div><div class="pbar-track"><div class="pbar-fill indet"></div></div></div><small class="muted">${esc(t('homes.newer_wait'))}</small>`;
+  const tick = async () => {
+    const p = await api('poles/progress', {}).catch(() => null);
+    if (!p || !homes.fetching) return;
+    const share = p.total > 0 ? Math.min(1, p.done / p.total) * 100 : 0, fill = box.querySelector('.pbar-fill');
+    if (!fill) return;
+    box.querySelector('span').textContent = t(p.stage === 'download' ? 'homes.fetching' : 'poles.progress.' + (p.stage || 'start'));
+    box.querySelector('b').textContent = share ? Math.floor(share) + '%' : '';
+    fill.classList.toggle('indet', !share); fill.style.width = share ? share.toFixed(1) + '%' : '';
+  };
+  const timer = setInterval(tick, 400); tick();
+  try {
+    await api('homes/fetch', {codes: mine.towns.map(x => x.code)});
+    if (homes.open !== mine) return;
+    // Numbers may change with neighbourhoods that are new; the choice is made again.
+    homes.open = {...mine, ...await api('homes/open', {again: true})};
+    homes.offer = null; homes.names.clear();
+    await Promise.all([homesList(), homes.pick.kind === 'near' ? homesNear(false) : homes.pick.kind === 'area' ? homesPick(homes.pick, '') : homesPick({kind: 'all'}, '')]);
+    homesLook(); toast(t('homes.newer_done', {d: homesDay(homes.open.recent)}));
+  } catch (e) { if (homes.open === mine) toast(e.message, true); } finally { homes.fetching = false; clearInterval(timer); if (homes.open) homesPaintOffer(); }
 }
 function homesPaintTabs() {
   $$('#homes-tabs button').forEach(b => { b.classList.toggle('on', b.dataset.tab === homes.tab); b.setAttribute('aria-selected', String(b.dataset.tab === homes.tab)); });
@@ -148,7 +203,7 @@ function homesPaintTabs() {
 }
 function homesPaintAll() {
   $('#homes-name').textContent = $('#homes-name').title = homesTitle();
-  homesPaintTabs(); homesPaintNow(); homesPaintLegend();
+  homesPaintTabs(); homesPaintNow(); homesPaintLegend(); homesPaintOffer();
 }
 let homesListTurn = 0;
 async function homesList() {
@@ -172,7 +227,7 @@ function homesPaintRows(total = homes.rowsTotal) {
     const name = r.name || t('homes.no_name'), rate = by === 'street' ? homesPer100(r) : r.density;
     return `<div class="homes-row ${on.includes(r.id) ? 'on' : ''}" data-id="${r.id}"><input type="checkbox" ${on.includes(r.id) ? 'checked' : ''} aria-label="${esc(t('homes.choose', {name}))}">
       <button type="button" title="${esc(name)}"><span class="nm">${esc(name)}${r.place ? `<small>${esc(r.place)}</small>` : ''}</span>
-      <span class="n">${homesNumber(r.homes)}<small>${rate === null ? '—' : homesNumber(rate, 1) + (by === 'street' ? '/100 m' : '/ha')}</small></span></button></div>`;
+      <span class="n">${homesNumber(r.total)}<small>${rate === null ? '—' : by === 'street' ? esc(t('homes.each100', {n: homesNumber(rate)})) : `<i style="--c:${homes.open.classes[homesClass(rate)].color}"></i>${esc(homesWord(rate))}`}</small></span></button></div>`;
   }).join('') + (homes.rows.length < total ? `<p class="muted none">${esc(t('homes.more', {n: homes.rows.length}))}</p>` : '') || `<p class="muted none">${esc(t('homes.none'))}</p>`;
   // Painted again under the keyboard: the focus stays where it was.
   if (had && had[0]) list.querySelector(`[data-id="${had[0]}"] ${had[1].toLowerCase()}`)?.focus({preventScroll: true});
@@ -190,7 +245,7 @@ $('#homes-find').oninput = homesListSoon;
 $('#homes-sort').onchange = homesList;
 $('#homes-sum').onclick = () => { const q = $('#homes-find').value.trim(); homesStopDrawing(); homesPick({kind: 'found', by: homes.tab, q}, t('homes.search_of', {q}), true); };
 $$('#homes-tabs button').forEach(b => b.onclick = () => {
-  homes.tab = b.dataset.tab; homesPaintTabs(); homesList();
+  homes.tab = b.dataset.tab; homesPaintTabs(); homesList(); homesLook();
   const {lines, areas} = homes.open.network;
   if (homes.tab === 'near' && homes.pick.kind !== 'near' && (lines.length || areas.length)) { homesStopDrawing(); homesNear(true); }
 });
@@ -209,43 +264,119 @@ function homesWire() {
   if (homesWired) return;
   homesWired = true;
   const m = homesView.map;
-  ['shapes', 'marks', 'file', 'area'].forEach(name => { homesLayers[name] = L.layerGroup().addTo(m); });
+  m.createPane('band').style.zIndex = 390;
+  ['shapes', 'band', 'marks', 'file', 'doors', 'tags', 'area'].forEach(name => { homesLayers[name] = L.layerGroup().addTo(m); });
   m.on('moveend', homesLook);
-  m.on('click', e => homes.drawing && homesCorner(e.latlng));
+  m.on('zoomend', () => homes.open && homesBand());
+  m.on('zoomstart', () => homesLayers.tags.clearLayers());
+  m.on('click', e => {
+    if (homes.drawing) return homesCorner(e.latlng);
+    if (homes.open && homes.tab === 'street' && !homesView.measuring) homesAt('street', e.latlng, e.originalEvent.ctrlKey || e.originalEvent.metaKey);
+  });
   m.on('dblclick', () => homes.drawing && homesFinish());
   homesView.fit = () => { const b = homes.tally && homes.tally.box; if (b) homesView.fitTo(homesBox(b)); };
 }
+const homesTip = s => `<b>${esc(s.name || t('homes.no_name'))}</b><br>${esc(t('homes.tip', {h: homesNumber(s.homes), d: homesWord(s.density).toLowerCase()}))}`;
 const homesLook = latest(async () => {
   if (!homes.open || current() !== 'homes') return;
-  const m = homesView.map, b = m.getBounds().pad(.1);
+  const m = homesView.map, b = m.getBounds().pad(.1), by = homesBy();
   let j;
-  try { j = await api('homes/view', {box: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: m.getZoom()}); } catch (e) { return toast(e.message, true); }
-  if (!homes.open) return;
+  try { j = await api('homes/view', {by, box: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: m.getZoom()}); } catch (e) { return toast(e.message, true); }
+  if (!homes.open || by !== homesBy()) return;
   const layer = homesLayers.shapes, renderer = homesView.canvas;
-  layer.clearLayers();
+  layer.clearLayers(); homes.shown = [];
   j.shapes.forEach(s => {
-    const shape = L.polygon(s.ring.map(homesPoint), {renderer, color: j.cell ? homes.open.classes[s.class].color : '#fff', weight: j.cell ? 0 : 1, opacity: .8, fillColor: homes.open.classes[s.class].color, fillOpacity: j.cell ? .6 : .55});
-    shape.bindTooltip(esc(t('homes.block_tip', {h: homesNumber(s.homes), d: homesNumber(s.density, 1)})), {sticky: true});
-    shape.on('click', e => {
+    const shape = L.polygon(s.rings.map(r => r.map(homesPoint)).map(r => [r]), {renderer, color: '#fff', fillColor: homes.open.classes[s.class].color});
+    shape.bindTooltip(homesTip(s), {sticky: true});
+    shape.on('mouseover', () => homes.drawing || shape.setStyle({weight: 4, opacity: 1}));
+    shape.on('mouseout', () => homesPaintShape({s, shape}));
+    shape.on('click', async e => {
       if (homes.drawing || homesView.measuring) return;
-      if (s.id === null) return m.setView(e.latlng, m.getZoom() + 2);
-      homesChoose('block', s.id, t('homes.block_tip', {h: homesNumber(s.homes), d: homesNumber(s.density, 1)}), e.originalEvent.ctrlKey || e.originalEvent.metaKey);
+      L.DomEvent.stopPropagation(e);
+      const add = e.originalEvent.ctrlKey || e.originalEvent.metaKey, by = homesBy(); // the tab may have changed since
+      if (by === 'hood' && j.by !== 'hood') return homesAt('hood', e.latlng, add);
+      // Too far to see the blocks: the click brings them closer.
+      if (j.by !== by && by === 'block') return m.setView(e.latlng, 16);
+      if (by === 'street') return homesAt('street', e.latlng, add);
+      homesChoose(by, s.id, s.name || t('homes.no_name'), add);
     });
-    layer.addLayer(shape);
+    homes.shown.push({s, shape}); layer.addLayer(shape);
   });
-  j.doors.forEach(d => layer.addLayer(L.circleMarker(homesPoint(d.at), {renderer, radius: d.homes > 1 ? 6 : 4, color: '#14161d', weight: 1, fillColor: d.homes ? '#fff' : '#3b82f6', fillOpacity: 1})
-    .bindTooltip(`<b>${esc(d.name)}</b><br>${[d.homes && t('homes.door_tip', {h: d.homes}), d.others && t('homes.door_other', {n: d.others})].filter(Boolean).map(esc).join(' · ')}`)));
-  homes.cell = j.cell;
-  Object.values(homesLayers).slice(1).forEach(l => l.eachLayer(x => x.bringToFront && x.bringToFront()));
-  homesPaintLegend();
+  homes.view = j.by;
+  homesPaintMap(); homesPaintLegend(); homesEach();
 });
-function homesMark(j) {
-  const layer = homesLayers.marks, renderer = homesView.canvas;
-  layer.clearLayers();
-  j.rings.forEach(ring => layer.addLayer(L.polygon(ring.map(homesPoint), {renderer, color: '#22d3ee', weight: 3, fill: false, interactive: false})));
-  j.spots.forEach(p => layer.addLayer(L.circleMarker(homesPoint(p), {renderer, radius: 3.5, color: '#083344', weight: 1, fillColor: '#22d3ee', fillOpacity: 1, interactive: false})));
-  if (homes.pick.kind !== 'area') homesLayers.area.clearLayers();
+async function homesAt(by, at, add) {
+  const found = await api('homes/at', {by, at: [at.lng, at.lat]}).catch(() => null);
+  if (found) homesChoose(by, found.id, found.name || t('homes.no_name'), add);
 }
+// With something chosen the rest fades, so that only the choice is seen.
+const homesIsOn = s => homes.pick.kind === 'some' && homes.pick.by === homes.view && homes.pick.ids.includes(s.id);
+function homesPaintShape({s, shape}) {
+  const all = homes.pick.kind === 'all', on = homesIsOn(s);
+  shape.setStyle({weight: all ? 1.5 : 1, opacity: all ? .9 : .35, fillOpacity: all ? .5 : on ? .4 : .08});
+}
+function homesPaintMap() {
+  if (!homesWired) return;
+  (homes.shown || []).forEach(homesPaintShape);
+  homesFront(); homesTags();
+}
+const homesFront = () => ['file', 'marks', 'doors'].forEach(k => homesLayers[k].eachLayer(x => x.bringToFront && x.bringToFront()));
+// Names over the neighbourhoods and numbers over the blocks, the biggest first, none over another.
+function homesTags() {
+  const m = homesView.map, layer = homesLayers.tags, taken = [], all = homes.pick.kind === 'all', hoods = homes.view === 'hood';
+  layer.clearLayers();
+  if (!all && homes.pick.kind !== 'some') return;
+  if (!hoods && m.getZoom() < 16) return;
+  const seen = m.getBounds();
+  [...homes.shown || []].filter(({s}) => all || homesIsOn(s)).sort((a, b) => b.s.homes - a.s.homes).forEach(({s, shape}) => {
+    const at = homesPoint(s.at), p = m.latLngToContainerPoint(at), name = s.name || t('homes.no_name');
+    if (!seen.contains(at) || !Math.round(s.homes)) return;
+    const w = hoods ? Math.max(48, name.length * 7.2 + 16) : 26, h = hoods ? 38 : 18, box = [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2];
+    if (taken.some(q => box[0] < q[2] && box[2] > q[0] && box[1] < q[3] && box[3] > q[1])) return;
+    // A name much wider than its place would seem to be of the neighbour.
+    const b = shape.getBounds(), wide = m.latLngToContainerPoint(b.getNorthEast()).x - m.latLngToContainerPoint(b.getSouthWest()).x;
+    if (all && w > wide * (hoods ? 1.5 : 1)) return;
+    taken.push(box);
+    const html = hoods ? `<div class="homes-tag ${all ? '' : 'on'}">${esc(name)}<small>${homesNumber(s.homes)}</small></div>` : `<div class="homes-tag ${all ? 'n' : 'on'}">${homesNumber(s.homes)}</div>`;
+    layer.addLayer(L.marker(at, {icon: L.divIcon({className: '', iconSize: [0, 0], html}), interactive: false, keyboard: false}));
+  });
+}
+function homesMark() {
+  const layer = homesLayers.marks, renderer = homesView.canvas, {rings, lines, spots} = homes.marks;
+  layer.clearLayers();
+  const both = (make, at) => [['#fff', 7], ['#1d4ed8', 3.5]].forEach(([color, weight]) => layer.addLayer(make(at, {renderer, color, weight, fill: false, interactive: false, lineCap: 'round', lineJoin: 'round'})));
+  rings.forEach(ring => both(L.polygon, ring.map(homesPoint)));
+  if (lines.length) both(L.polyline, lines.map(l => l.map(homesPoint)));
+  if (!rings.length && !lines.length) spots.forEach(p => layer.addLayer(L.circleMarker(homesPoint(p), {renderer, radius: 4, color: '#fff', weight: 1.5, fillColor: '#1d4ed8', fillOpacity: 1, interactive: false})));
+  if (homes.pick.kind !== 'area') homesLayers.area.clearLayers();
+  homesBand();
+}
+// The ground within reach of the cables, as wide as it is on the map.
+function homesBand() {
+  const layer = homesLayers.band, m = homesView.map, {lines} = homes.open.network;
+  layer.clearLayers();
+  if (homes.pick.kind !== 'near' || !lines.length) return;
+  const at = m.getCenter(), side = m.latLngToContainerPoint(at).distanceTo(m.latLngToContainerPoint([at.lat, at.lng + .01])), metres = m.distance(at, [at.lat, at.lng + .01]);
+  layer.addLayer(L.polyline(lines.map(l => l.map(homesPoint)), {pane: 'band', color: '#1d4ed8', opacity: .3, weight: Math.max(2, 2 * homes.reach * side / metres), interactive: false, lineCap: 'round', lineJoin: 'round'}));
+}
+// Every address of what is chosen, only when asked for.
+const homesEach = latest(async () => {
+  const layer = homesLayers.doors;
+  if (!homesWired || !homes.open) return;
+  const m = homesView.map, near = m.getZoom() >= 16;
+  if (homesView.hint && !homes.drawing) homesView.setHint(homes.each && !near ? t('homes.each_zoom') : '');
+  if (!homes.each || !near) return layer.clearLayers();
+  const b = m.getBounds(), turn = homes.turn, j = await api('homes/doors', {pick: homes.pick, box: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]}).catch(() => null);
+  if (!j || turn !== homes.turn || !homes.each) return;
+  layer.clearLayers();
+  j.doors.forEach(d => layer.addLayer(L.circleMarker(homesPoint(d.at), {renderer: homesView.canvas, radius: d.homes > 1 ? 6 : 4, color: '#14161d', weight: 1, fillColor: d.homes ? '#fff' : '#38bdf8', fillOpacity: 1})
+    .bindTooltip(`<b>${esc(d.name)}</b><br>${[d.homes && t('homes.door_tip', {h: d.homes}), d.others && t('homes.door_other', {n: d.others})].filter(Boolean).map(esc).join(' · ')}`)));
+});
+$('#homes-each').onclick = () => {
+  homes.each = !homes.each;
+  $('#homes-each').classList.toggle('on', homes.each); $('#homes-each').setAttribute('aria-pressed', String(homes.each));
+  homesPaintLegend(); homesEach();
+};
 function homesDrawFile() {
   const layer = homesLayers.file, {lines, areas} = homes.open.network, look = {renderer: homesView.canvas, color: '#2563eb', weight: 4, interactive: false};
   layer.clearLayers();
@@ -254,9 +385,11 @@ function homesDrawFile() {
   areas.forEach(a => layer.addLayer(L.polygon(a.map(homesPoint), {...look, weight: lines.length ? 1.5 : 3, fill: false})));
 }
 function homesPaintLegend() {
-  const {classes} = homes.open, cell = homes.cell;
-  $('#homes-legend').innerHTML = `<b>${esc(t('homes.legend'))}</b>` + classes.map((c, i) => `<div><i style="--c:${c.color}"></i>${classes[i + 1] ? `${c.from}–${classes[i + 1].from}` : `${c.from}+`}</div>`).join('')
-    + `<small>${esc(cell ? t('homes.legend_cell', {m: cell >= 1000 ? homesNumber(cell / 1000) + ' km' : cell + ' m'}) : t('homes.legend_block'))}</small>`;
+  const {classes} = homes.open, far = homesBy() === 'block' && homes.view === 'hood';
+  $('#homes-legend').innerHTML = `<b>${esc(t('homes.legend'))}</b>` + classes.map((c, i) => `<div><i style="--c:${c.color}"></i><span>${esc(t('homes.class_' + i))}</span><span>${classes[i + 1] ? `${c.from}–${classes[i + 1].from}` : `${c.from}+`}</span></div>`).join('')
+    + `<small>${esc(t('homes.legend_s'))}</small>`
+    + (homes.each ? `<div style="margin-top:6px"><i class="dot" style="--c:#fff"></i><span>${esc(t('homes.dot_home'))}</span></div><div><i class="dot" style="--c:#38bdf8"></i><span>${esc(t('homes.dot_other'))}</span></div>` : '')
+    + `<small>${esc(t(far ? 'homes.legend_far' : 'homes.legend_' + homesBy()))}</small>`;
 }
 
 // ------------------------------------------------------------------ drawing an area

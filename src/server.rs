@@ -134,8 +134,8 @@ fn serve(stream: TcpStream, port: u16, session: &Mutex<Session>) -> bool {
                 quit = true;
                 Ok(json!({"ok": true}))
             }
-            Ok(v) => match unlocked(route) {
-                Some(out) => Ok(out),
+            Ok(v) => match unlocked(route, &v) {
+                Some(out) => out,
                 None => {
                     let mut s = session.lock().unwrap_or_else(|e| e.into_inner());
                     let r = s.call(route, v);

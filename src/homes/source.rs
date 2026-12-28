@@ -3,6 +3,8 @@
 //! coordinate, one file for each municipality) and the Census totals by sector (people and income).
 //! Everything is kept in the cache after the first time.
 
+use super::Pt;
+use super::ground::Face;
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -16,6 +18,7 @@ use std::time::Duration;
 const ADDRESSES: &str = "https://ftp.ibge.gov.br/Cadastro_Nacional_de_Enderecos_para_Fins_Estatisticos/Censo_Demografico_2022/Arquivos_CNEFE/CSV/Municipio";
 const SECTORS: &str = "https://ftp.ibge.gov.br/Censos/Censo_Demografico_2022/Agregados_por_Setores_Censitarios/Agregados_por_Setor_csv";
 const INCOME: &str = "https://ftp.ibge.gov.br/Censos/Censo_Demografico_2022/Agregados_por_Setores_Censitarios_Rendimento_do_Responsavel";
+const FACES: &str = "https://geoftp.ibge.gov.br/recortes_para_fins_estatisticos/malha_de_setores_censitarios/censo_2022/base_de_faces_de_logradouros_versao_2022_censo_demografico/json";
 const TOWNS: &str = "https://servicodados.ibge.gov.br/api/v1/localidades/municipios?view=nivelado";
 
 /// The states by the two digits every IBGE code starts with.
@@ -243,6 +246,87 @@ pub(super) fn table<R: Read>(from: R, quoted: bool) -> csv::Reader<R> {
         .from_reader(from)
 }
 
+/// Every side of every block of a municipality, from the file of its state.
+pub fn faces(code: u32, cache: &Path) -> Result<Vec<Face>> {
+    let file = cache.join("homes").join(format!("{code}-faces.zip"));
+    if !is_kept(&file) {
+        crate::bdgd::report("homes_blocks", 0, 0);
+        let state = STATES
+            .iter()
+            .find(|s| s.0 == code / 100_000)
+            .context("NO_CENSUS: this is not the code of a municipality")?
+            .1;
+        let url = format!("{FACES}/{state}_faces_de_logradouros_2022_json.zip");
+        let mut zip = crate::bdgd::open_zip(&url)?;
+        let name = zip
+            .file_names()
+            .filter_map(Result::ok)
+            .find(|name| name.contains(&format!("{code}_")))
+            .map(|name| name.to_string())
+            .context("NO_CENSUS: IBGE has no blocks for this city")?;
+        let partial = file.with_extension(format!("{}.part", std::process::id()));
+        let mut out = zip::ZipWriter::new(File::create(&partial)?);
+        out.raw_copy_file(zip.by_name(&name)?)?;
+        out.finish()?;
+        fs::rename(&partial, &file)?;
+    }
+    let mut zip = zip::ZipArchive::new(File::open(&file)?)?;
+    let mut text = Vec::new();
+    zip.by_index(0)?.read_to_end(&mut text)?;
+    read_faces(&text)
+}
+
+fn read_faces(text: &[u8]) -> Result<Vec<Face>> {
+    #[derive(Deserialize)]
+    struct All {
+        features: Vec<Feature>,
+    }
+    #[derive(Deserialize)]
+    struct Feature {
+        geometry: Option<Line>,
+        properties: Codes,
+    }
+    #[derive(Deserialize)]
+    struct Line {
+        #[serde(rename = "type")]
+        kind: String,
+        coordinates: Value,
+    }
+    #[derive(Deserialize)]
+    struct Codes {
+        #[serde(rename = "CD_SETOR", default)]
+        sector: String,
+        #[serde(rename = "CD_QUADRA", default)]
+        block: Option<String>,
+        #[serde(rename = "CD_FACE", default)]
+        face: Option<String>,
+    }
+    let all: All = serde_json::from_slice(text).context("NO_CENSUS: the blocks are unreadable")?;
+    let mut out = Vec::new();
+    for feature in all.features {
+        let number = |text: &Option<String>| text.as_ref().and_then(|t| t.trim().parse().ok());
+        let (Some(line), Some(block), Some(face)) = (
+            feature.geometry,
+            number(&feature.properties.block),
+            number(&feature.properties.face),
+        ) else {
+            continue; // a railway, a river or a street without addresses
+        };
+        let lines: Vec<Vec<Pt>> = if line.kind == "MultiLineString" {
+            serde_json::from_value(line.coordinates)?
+        } else {
+            vec![serde_json::from_value(line.coordinates)?]
+        };
+        out.extend(lines.into_iter().filter(|l| l.len() > 1).map(|line| Face {
+            sector: sector_code(feature.properties.sector.as_bytes()),
+            block,
+            face,
+            line,
+        }));
+    }
+    Ok(out)
+}
+
 /// The digits of a sector's code; the CNEFE adds a letter after them.
 pub(super) fn sector_code(text: &[u8]) -> u64 {
     text.iter()
@@ -302,6 +386,21 @@ mod tests {
             Some("Agregados_basico_BR_20260520.zip")
         );
         assert_eq!(find_link(page, r#"Outro[^"/]*\.zip"#), None);
+    }
+
+    #[test]
+    fn the_sides_of_the_blocks_are_read() {
+        let text = r#"{"features":[
+            {"geometry":{"type":"LineString","coordinates":[[-44.5,-20.1],[-44.6,-20.2]]},"properties":{"CD_SETOR":"313380805000001P"}},
+            {"geometry":{"type":"LineString","coordinates":[[-44.5,-20.1],[-44.6,-20.2]]},
+             "properties":{"CD_SETOR":"313380805000001P","CD_QUADRA":"003","CD_FACE":"002","NM_LOG":"X"}}]}"#;
+        let faces = read_faces(text.as_bytes()).unwrap();
+        assert_eq!(faces.len(), 1);
+        assert_eq!(
+            (faces[0].sector, faces[0].block, faces[0].face),
+            (313_380_805_000_001, 3, 2)
+        );
+        assert_eq!(faces[0].line[1], (-44.6, -20.2));
     }
 
     #[test]

@@ -863,7 +863,14 @@ pub(crate) fn run(st: &mut State, route: &str, v: Value) -> Result<Value> {
                 }
                 codes = crate::homes::towns_of(&network, &cache)?;
             }
-            let homes = match st.homes.as_ref().filter(|kept| kept.0 == codes) {
+            // The same cities and network again, to count what was fetched since.
+            let again = v["again"].as_bool().unwrap_or(false);
+            if again {
+                codes = st.homes.as_ref().map_or(codes, |kept| kept.0.clone());
+                network = (*st.homes_network).clone();
+            }
+            let kept = st.homes.as_ref().filter(|kept| kept.0 == codes && !again);
+            let homes = match kept {
                 Some((_, kept)) => kept.clone(),
                 None => {
                     // The ones before go first: a large city takes a lot of memory.
@@ -879,7 +886,7 @@ pub(crate) fn run(st: &mut State, route: &str, v: Value) -> Result<Value> {
                 .collect();
             let metres: f64 = network.lines.iter().map(|l| geo::ground_length(l)).sum();
             let out = json!({
-                "towns": homes.towns, "census": homes.census, "classes": classes,
+                "towns": homes.towns, "census": homes.census, "recent": homes.recent, "classes": classes,
                 "network": {"lines": network.lines, "areas": network.areas, "metres": metres},
             });
             st.homes_network = Arc::new(network);
@@ -891,13 +898,13 @@ pub(crate) fn run(st: &mut State, route: &str, v: Value) -> Result<Value> {
                 serde_json::from_value(v["by"].clone()).context("invalid list")?;
             let mut rows = homes.rows(by, &s(&v, "q").unwrap_or_default());
             let total = rows.len();
-            let sum: usize = rows.iter().map(|r| r.tally.homes).sum();
+            let sum: f64 = rows.iter().map(|r| r.tally.total).sum();
             if v["dense"].as_bool() == Some(true) {
                 // A handful of homes on a tiny piece of ground is not a dense place.
                 let key = |r: &crate::homes::Row| match by {
-                    _ if r.tally.homes < 10 => 0.0,
+                    _ if r.tally.total < 10.0 => 0.0,
                     crate::homes::By::Street => {
-                        r.tally.homes as f64 / r.tally.length_m.unwrap_or(0.0).max(50.0)
+                        r.tally.total / r.tally.length_m.unwrap_or(0.0).max(50.0)
                     }
                     _ => r.tally.density.unwrap_or(0.0),
                 };
@@ -909,14 +916,34 @@ pub(crate) fn run(st: &mut State, route: &str, v: Value) -> Result<Value> {
         "homes/view" => {
             let (homes, _) = st.homes()?;
             let seen: [f64; 4] = serde_json::from_value(v["box"].clone()).context("invalid box")?;
-            Ok(json!(homes.view(seen, v["zoom"].as_f64().unwrap_or(12.0))))
+            let by = serde_json::from_value(v["by"].clone()).context("invalid list")?;
+            Ok(json!(homes.view(
+                by,
+                seen,
+                v["zoom"].as_f64().unwrap_or(12.0)
+            )))
+        }
+        "homes/at" => {
+            let (homes, _) = st.homes()?;
+            let by = serde_json::from_value(v["by"].clone()).context("invalid list")?;
+            let at = serde_json::from_value(v["at"].clone()).context("invalid place")?;
+            Ok(json!(
+                homes
+                    .at(by, at)
+                    .map(|(id, name)| json!({"id": id, "name": name}))
+            ))
+        }
+        "homes/doors" => {
+            let (homes, network) = st.homes()?;
+            let seen: [f64; 4] = serde_json::from_value(v["box"].clone()).context("invalid box")?;
+            let pick = serde_json::from_value(v["pick"].clone()).context("invalid choice")?;
+            Ok(json!({"doors": homes.doors_of(&pick, &network, seen)}))
         }
         "homes/count" => {
             let (homes, network) = st.homes()?;
             let pick: crate::homes::Pick =
                 serde_json::from_value(v["pick"].clone()).context("invalid choice")?;
-            let (rings, spots) = homes.marks(&pick, &network);
-            Ok(json!({"tally": homes.count(&pick, &network), "rings": rings, "spots": spots}))
+            Ok(json!({"tally": homes.count(&pick, &network), "marks": homes.marks(&pick)}))
         }
         "homes/export" => {
             let (homes, network) = st.homes()?;

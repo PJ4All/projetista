@@ -15,6 +15,8 @@ pub enum Kind {
     Str,
     /// A 32-bit integer.
     Int32,
+    /// A number with decimals, in eight bytes.
+    Double,
     /// A point, stored as integers: `x = x_origin + xi / scale`, and the same for y.
     Point {
         x_origin: f64,
@@ -27,6 +29,8 @@ pub enum Kind {
 pub struct Field {
     pub name: String,
     pub kind: Kind,
+    /// Whether a row may leave it out. Each row then starts with a bit for each such field.
+    pub nullable: bool,
 }
 
 /// The layout of a table: its fields, its row count, and where the first row starts.
@@ -43,7 +47,9 @@ pub enum Cell<'a> {
     Oid,
     Str(&'a str),
     Int(i32),
+    Double(f64),
     Point(f64, f64),
+    Null,
 }
 
 /// Reads a table header and its field descriptions. `head` must hold at least the start of the
@@ -73,6 +79,8 @@ pub fn read_header(head: &[u8]) -> Result<Table> {
             .get(p)
             .context("BDGD_FORMAT: a field description is cut short")?;
         p += 1;
+        let flags = head.get(p + if kind_code == 4 { 4 } else { 1 });
+        let nullable = kind_code != 6 && flags.is_some_and(|f| f & 1 != 0);
         let kind = match kind_code {
             // OID: two bytes of flags follow.
             6 => {
@@ -88,6 +96,11 @@ pub fn read_header(head: &[u8]) -> Result<Table> {
             1 => {
                 p += 3;
                 Kind::Int32
+            }
+            // A number with decimals: the same three bytes.
+            3 => {
+                p += 3;
+                Kind::Double
             }
             // Geometry: a 4-byte header, the spatial reference text, then a 126-byte domain:
             // one byte, then the origin of x, the origin of y and the scale, as doubles.
@@ -106,7 +119,11 @@ pub fn read_header(head: &[u8]) -> Result<Table> {
             }
             other => bail!("BDGD_FORMAT: field {name} has type {other}, which is not supported"),
         };
-        fields.push(Field { name, kind });
+        fields.push(Field {
+            name,
+            kind,
+            nullable,
+        });
     }
     ensure!(
         p == rows_start,
@@ -123,8 +140,20 @@ pub fn read_header(head: &[u8]) -> Result<Table> {
 /// The row must be used up exactly; otherwise the table is not in the layout this reads.
 pub fn read_row<'a>(row: &'a [u8], fields: &[Field], cells: &mut Vec<Cell<'a>>) -> Result<()> {
     cells.clear();
-    let mut p = 0usize;
+    let mut p = fields.iter().filter(|f| f.nullable).count().div_ceil(8);
+    let mut nullable = 0;
     for field in fields {
+        if field.nullable {
+            let bits = *row
+                .get(nullable / 8)
+                .context("BDGD_FORMAT: a row is cut short")?;
+            let absent = bits >> (nullable % 8) & 1 != 0;
+            nullable += 1;
+            if absent {
+                cells.push(Cell::Null);
+                continue;
+            }
+        }
         match &field.kind {
             Kind::Oid => cells.push(Cell::Oid),
             Kind::Str => {
@@ -142,13 +171,19 @@ pub fn read_row<'a>(row: &'a [u8], fields: &[Field], cells: &mut Vec<Cell<'a>>) 
                 cells.push(Cell::Int(i32_at(row, p)?));
                 p += 4;
             }
+            Kind::Double => {
+                cells.push(Cell::Double(f64_at(row, p)?));
+                p += 8;
+            }
             Kind::Point {
                 x_origin,
                 y_origin,
                 scale,
             } => {
-                // Six bytes of header, then the two coordinates as variable-length integers.
-                let (xi, next) = varuint(row, p + 6)?;
+                // The length and the type of the shape, then the two coordinates.
+                let (_, next) = varuint(row, p)?;
+                let (_, next) = varuint(row, next)?;
+                let (xi, next) = varuint(row, next)?;
                 let (yi, next) = varuint(row, next)?;
                 cells.push(Cell::Point(
                     x_origin + xi as f64 / scale,
@@ -391,6 +426,7 @@ mod tests {
         let fields = vec![Field {
             name: "A".into(),
             kind: Kind::Int32,
+            nullable: false,
         }];
         let mut cells = Vec::new();
         assert!(read_row(&[1, 0, 0, 0, 9], &fields, &mut cells).is_err());
