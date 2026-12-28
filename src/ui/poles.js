@@ -225,7 +225,7 @@ function poleDraw(fit) {
   dots.sort((a, b) => a.used - b.used).forEach(item => features.push({type: 'Feature', geometry: {type: 'Point', coordinates: [item.lon, item.lat]},
     properties: {_name: poleLabel(item), _group: t(item.used ? 'poles.used' : 'poles.unused'), _color: item.used ? POLE_COLOR.used : POLE_COLOR.unused, _width: 1}}));
   polView.icons = {[t('poles.cables')]: 'route', [t('poles.original')]: 'route', [t('poles.used')]: 'circle-check', [t('poles.unused')]: 'map-pin', [t('poles.cities')]: 'map'};
-  polView.noFit = new Set([t('poles.cities')]);
+  polView.noFit = new Set([t('poles.cities'), t('poles.unused')]);
   const groups = ['cables', 'used', 'unused', 'original', 'cities'].map(key => t('poles.' + key))
     .map(name => ({name, count: features.filter(f => f.properties._group === name).length, kinds: {}, color: (features.find(f => f.properties._group === name) || {properties: {}}).properties._color}))
     .filter(group => group.count);

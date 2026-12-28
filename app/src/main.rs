@@ -12,8 +12,8 @@ use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri::{AppHandle, State, Wry};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 use tauri_plugin_opener::OpenerExt;
 
 struct App {
@@ -73,6 +73,45 @@ async fn api(state: State<'_, App>, route: String, body: Value) -> Result<Value,
     .map_err(err)?
 }
 
+fn open_dialog(app: &AppHandle, state: &App, accept: &str) -> FileDialogBuilder<Wry> {
+    let exts: Vec<&str> = accept
+        .split(',')
+        .map(|e| e.trim().trim_start_matches('.'))
+        .filter(|e| !e.is_empty())
+        .collect();
+    let mut dialog = app.dialog().file();
+    if !exts.is_empty() {
+        dialog = dialog.add_filter(exts.join(", ").to_uppercase(), &exts);
+    }
+    let dir = state.last_dir.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(dir) = dir.as_ref() {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog
+}
+
+/// Native "Open" dialog for several files; empty when the user cancelled.
+#[tauri::command]
+async fn open_files(
+    app: AppHandle,
+    state: State<'_, App>,
+    accept: String,
+) -> Result<Vec<Picked>, ApiError> {
+    let dialog = open_dialog(&app, &state, &accept);
+    let chosen = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_files())
+        .await
+        .map_err(err)?;
+    let files: Vec<Picked> = chosen
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|f| picked(f.into_path().ok()?))
+        .collect();
+    if let Some(first) = files.first() {
+        state.remember_dir(&first.path);
+    }
+    Ok(files)
+}
+
 /// Native "Open" dialog. `accept` is the list of extensions, e.g. ".dwg,.dxf".
 #[tauri::command]
 async fn open_file(
@@ -80,29 +119,10 @@ async fn open_file(
     state: State<'_, App>,
     accept: String,
 ) -> Result<Option<Picked>, ApiError> {
-    let exts: Vec<String> = accept
-        .split(',')
-        .map(|e| e.trim().trim_start_matches('.').to_string())
-        .filter(|e| !e.is_empty())
-        .collect();
-    let dir = state
-        .last_dir
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let chosen = tauri::async_runtime::spawn_blocking(move || {
-        let mut d = app.dialog().file();
-        if !exts.is_empty() {
-            let refs: Vec<&str> = exts.iter().map(String::as_str).collect();
-            d = d.add_filter(exts.join(", ").to_uppercase(), &refs);
-        }
-        if let Some(dir) = dir {
-            d = d.set_directory(dir);
-        }
-        d.blocking_pick_file()
-    })
-    .await
-    .map_err(err)?;
+    let dialog = open_dialog(&app, &state, &accept);
+    let chosen = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_file())
+        .await
+        .map_err(err)?;
     let Some(path) = chosen.and_then(|f| f.into_path().ok()) else {
         return Ok(None);
     };
@@ -184,7 +204,7 @@ fn main() {
             last_dir: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
-            api, open_file, stat_file, save_file, reveal, open_url
+            api, open_file, open_files, stat_file, save_file, reveal, open_url
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

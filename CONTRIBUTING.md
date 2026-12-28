@@ -14,7 +14,7 @@ Open an issue with:
 ## Development
 
 ```sh
-git clone https://github.com/23Edu4rd0/projetista
+git clone https://github.com/PJ4All/projetista
 cd projetista
 cargo run                     # opens the interface (http://127.0.0.1:7878)
 cargo test                    # unit tests
@@ -23,7 +23,15 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 The interface is plain HTML/CSS/JS in `src/ui/`, embedded into the binary at build time. There is no Node toolchain or bundler.
-After you change it, run `cargo run` again and reload the page.
+
+To see a change:
+
+| You changed | In the browser (`cargo run`) | In the desktop app |
+|---|---|---|
+| `src/ui/` | reload the page, nothing to compile | `cargo run -p projetista-app` |
+| Rust code | `cargo run` again: it takes the place of the one that is open | `cargo run -p projetista-app` |
+
+`cargo build` builds both programs, in `target/debug`; `cargo build --release` puts them in `target/release`, another folder. Without the system web view, add `-p projetista` to build only the first.
 
 ### Browser test
 
@@ -43,6 +51,10 @@ node tests/e2e/ui.js http://127.0.0.1:7878 shots/   # also saves screenshots
 - **No new heavy dependencies.** The binary should stay small and start instantly.
 - **Tests:** add a unit test for parsing, geodesy and location logic changes. Run the browser test for interface changes.
 - Code, comments and commit messages are in English.
+
+## Pictures
+
+The pictures of the program on the site and in the README are taken on GitHub: change something in `tools/site-images` on a branch, and the *Images* workflow commits new ones to it.
 
 ## Releasing
 

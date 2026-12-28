@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.10.0
+
+### Added
+- Four new sections in the menu: **DXF**, **Sheet**, **Batch** and **Company**. Each shows a preview that follows every change, before anything is saved.
+- **Company**: name, logo, technical responsible, colour of the program and layer standard. It goes on KMZ files, PDF sheets, budgets (the name) and slides, and one file takes it, with the prices, to the whole team.
+- **KMZ to DXF**: R12, in UTM, with layers, blocks with attributes and texts.
+- **PDF sheet** to scale, A4 to A0, with UTM grid, legend, north arrow, scale bar and title block.
+- **Batch**, many files at once: DWG/DXF to KMZ and KMZ to DXF, in one zip. On the command line, `projetista convert` and `projetista sheet`.
+- **Larger text**, in *Settings*.
+- A [site](https://pj4all.github.io/projetista/) with the downloads, in Portuguese and English.
+
+### Changed
+- **Faster with large files.** In the benchmark (`cargo bench`), a KMZ with 40,000 items and attribute tables opens in 0.2 s instead of 10 s, and a drawing with 60,000 objects is located in 0.4 s instead of 1.3 s.
+- **Accessibility.** Menus, buttons and forms work from the keyboard and have names for screen readers, messages are announced, and texts have enough contrast in both themes. Every screen is checked with axe in the tests.
+- The desktop app rebuilds in about 2 s after a change to the interface, instead of a minute and a half.
+- Poles without cables no longer make the map open too far away.
+
+### Fixed
+- While developing, a new build no longer hides behind an old one: `cargo build` also builds the desktop app, `cargo run` takes the place of the one still open, and changes to `src/ui` show on reload.
+- "-0 m" of cable without poles.
+
 ## 0.9.0
 
 ### Added

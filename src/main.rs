@@ -8,7 +8,9 @@
 //! any later version. It is distributed WITHOUT ANY WARRANTY; see the LICENSE
 //! file for details.
 
-use projetista::{cad, geo, georef, kml, kmz, locate, mapper, ops, pptx, ui};
+use projetista::company::Company;
+use projetista::sheet::{self, Paper};
+use projetista::{cad, dxf_out, geo, georef, kml, kmz, locate, mapper, ops, pptx, ui};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -74,6 +76,49 @@ enum Cmd {
         #[arg(long)]
         offline: bool,
         /// Output KMZ (default: next to the input)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Convert many files at once: DWG/DXF to KMZ, and KMZ/KML to DXF
+    Convert {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Folder for the results (default: next to each file)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Company file with the logo and the layer standard, exported in Settings
+        #[arg(long)]
+        company: Option<PathBuf>,
+        /// UTM zone of the drawings (1-60), when known
+        #[arg(long)]
+        zone: Option<u8>,
+        /// Datum of the drawings and of the DXF files
+        #[arg(long, value_enum)]
+        datum: Option<Datum>,
+        /// Do not search addresses found in the drawings online
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Draw a KMZ to scale on a PDF sheet, with grid, legend and title block
+    Sheet {
+        kmz: PathBuf,
+        #[arg(long, value_enum, ignore_case = true, default_value = "A3")]
+        paper: Paper,
+        #[arg(long)]
+        portrait: bool,
+        /// 1000 for 1:1000 (default: the largest that fits)
+        #[arg(long)]
+        scale: Option<u32>,
+        #[arg(long, default_value = "")]
+        title: String,
+        #[arg(long, default_value = "")]
+        client: String,
+        /// Company file with the name and the logo, exported in Settings
+        #[arg(long)]
+        company: Option<PathBuf>,
+        /// Texts of the sheet in Portuguese
+        #[arg(long)]
+        pt: bool,
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
@@ -187,6 +232,75 @@ fn print_coords(rows: &[ops::CoordRow]) {
     }
 }
 
+fn read_company(path: Option<&std::path::Path>) -> Result<Company> {
+    let Some(path) = path else {
+        return Ok(Company::default());
+    };
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_str(&text).context("invalid company file")
+}
+
+/// Converts one file to the other format and says what came out.
+fn convert(
+    file: &std::path::Path,
+    dir: Option<&std::path::Path>,
+    company: &Company,
+    zone: Option<u8>,
+    datum: Option<Datum>,
+    online: bool,
+) -> Result<String> {
+    let place = |ending: &str| {
+        let next = file.with_extension(ending);
+        match (dir, next.file_name()) {
+            (Some(dir), Some(name)) => dir.join(name),
+            _ => next,
+        }
+    };
+    let ending = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if ending.eq_ignore_ascii_case("kmz") || ending.eq_ignore_ascii_case("kml") {
+        let doc = company.dress(kmz::parse(&kml::read_text(file)?, &stem(file))?);
+        let options = dxf_out::Options {
+            datum: datum.unwrap_or_default(),
+            zone,
+            ..Default::default()
+        };
+        let (text, w) = dxf_out::write(&doc, &options)?;
+        let out = place("dxf");
+        std::fs::write(&out, text)?;
+        let half = if w.south { "S" } else { "N" };
+        return Ok(format!(
+            "{} (UTM {}{half}, {} objects)",
+            out.display(),
+            w.zone,
+            w.objects
+        ));
+    }
+    let d = cad::open(file)?;
+    let input = locate::Input {
+        zone,
+        datum,
+        online,
+        file_name: file
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        ..Default::default()
+    };
+    let rep = locate::locate(&d, &input)?;
+    let t = rep
+        .transform
+        .context("nothing in the drawing tells where it is; use cad-to-kmz with --address")?;
+    let doc = company.dress(ops::cad_to_doc(&d, &t, &stem(file)));
+    let out = place("kmz");
+    std::fs::write(&out, kmz::to_kmz(&doc, 8, None)?)?;
+    Ok(format!(
+        "{} (confidence: {})",
+        out.display(),
+        rep.confidence
+    ))
+}
+
 fn run(cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::Ui { port, no_browser } => ui::start(port, !no_browser)?,
@@ -259,6 +373,67 @@ fn run(cmd: Cmd) -> Result<()> {
                 out.display(),
                 rep.confidence
             );
+        }
+        Cmd::Convert {
+            files,
+            output,
+            company,
+            zone,
+            datum,
+            offline,
+        } => {
+            let company = read_company(company.as_deref())?;
+            if let Some(dir) = &output {
+                std::fs::create_dir_all(dir)?;
+            }
+            let mut failed = 0;
+            for file in &files {
+                match convert(file, output.as_deref(), &company, zone, datum, !offline) {
+                    Ok(done) => println!("✓ {} → {done}", file.display()),
+                    Err(e) => {
+                        failed += 1;
+                        eprintln!(
+                            "✗ {}: {}",
+                            file.display(),
+                            ui::strip_code(&format!("{e:#}"))
+                        );
+                    }
+                }
+            }
+            if failed > 0 {
+                bail!("{failed} of {} files were not converted", files.len());
+            }
+        }
+        Cmd::Sheet {
+            kmz: input,
+            paper,
+            portrait,
+            scale,
+            title,
+            client,
+            company,
+            pt,
+            output,
+        } => {
+            let doc = kmz::parse(&kml::read_text(&input)?, &stem(&input))?;
+            let options = sheet::Options {
+                paper,
+                portrait,
+                scale,
+                title,
+                client,
+                grid: true,
+                labels: true,
+                pt,
+                ..Default::default()
+            };
+            let (bytes, made) = sheet::draw(&doc, &options, &read_company(company.as_deref())?)?;
+            let out = output.unwrap_or_else(|| input.with_extension("pdf"));
+            std::fs::write(&out, bytes)?;
+            eprintln!("1:{} → {}", made.scale, out.display());
+            if !made.fits {
+                eprintln!("warning: at this scale the drawing does not fit on the paper");
+            }
         }
         Cmd::Map {
             kmz: input,

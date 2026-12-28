@@ -163,7 +163,8 @@ function check(cond, msg) {
   await page.waitForFunction(() => Object.values(cadView.base[1]._tiles).some(x => x.active && x.coords.z === 14));
   await page.unroute(/World_Transportation/);
   await page.route(/World_Transportation/, () => {});
-  await page.evaluate(() => cadView.map.setZoom(17));
+  // The zoom starts on the next frame, which a busy machine may take long to draw.
+  await page.evaluate(() => new Promise(ok => { cadView.map.once('zoomanim zoomend', () => requestAnimationFrame(() => ok())); cadView.map.setZoom(17); }));
   const giant = () => page.evaluate(() => Object.values(cadView.base[1]._levels).filter(l => l.zoom < 16 && l.el.children.length && l.el.style.display !== 'none').length);
   check(await giant() === 0, 'old names hidden as soon as a big zoom starts');
   await page.waitForTimeout(700);

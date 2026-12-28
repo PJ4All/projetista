@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projetista: do DWG ao KMZ, no lugar certo</title>
+<meta name="description" content="Programa gratuito para projetistas de redes: abre DWG e DXF no lugar certo do mapa, busca os postes da ANEEL, compara traçados e gera KMZ, DXF, prancha em PDF e orçamento em Excel.">
+<link rel="canonical" href="https://pj4all.github.io/projetista/">
+<link rel="alternate" hreflang="pt-BR" href="https://pj4all.github.io/projetista/">
+<link rel="alternate" hreflang="en" href="https://pj4all.github.io/projetista/en/">
+<link rel="alternate" hreflang="x-default" href="https://pj4all.github.io/projetista/">
+<link rel="icon" type="image/svg+xml" href="img/logo.svg">
+<meta name="theme-color" content="#0f141b">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Projetista: do DWG ao KMZ, no lugar certo">
+<meta property="og:description" content="Programa gratuito para projetistas de redes: abre DWG e DXF no lugar certo do mapa, busca os postes da ANEEL, compara traçados e gera KMZ, DXF, prancha em PDF e orçamento em Excel.">
+<meta property="og:image" content="https://pj4all.github.io/projetista/img/share.jpg">
+<meta property="og:url" content="https://pj4all.github.io/projetista/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Projetista","applicationCategory":"DesignApplication","operatingSystem":"Windows, macOS, Linux","license":"https://www.gnu.org/licenses/gpl-3.0.html","url":"https://pj4all.github.io/projetista/","offers":{"@type":"Offer","price":"0","priceCurrency":"BRL"}}</script>
+</head>
+<body>
+<a class="skip" href="#main">Pular para o conteúdo</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="./"><img src="img/logo.svg" width="36" height="36" alt="">Projetista</a>
+    <nav aria-label="Página"><a class="far" href="#lugar">Como funciona</a><a class="far" href="#empresas">Para empresas</a><a href="#baixar">Baixar</a><a class="far" href="https://github.com/PJ4All/projetista">GitHub</a><a href="en/" lang="en" hreflang="en">EN</a></nav>
+  </div>
+  <div class="wrap hero"><div>
+    <h1>Do DWG ao KMZ, no lugar certo.</h1>
+    <p>O Projetista descobre onde o desenho fica no mapa. Depois leva a rede aos postes, à prancha e ao orçamento.</p>
+    <div class="go"><a class="btn" id="get" href="#baixar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span>Baixar o Projetista</span></a><a href="#baixar">Outros sistemas</a></div>
+    <small>Grátis, em português, para Windows, macOS e Linux.</small>
+  </div></div>
+  <div class="cmp">
+    <img src="img/hero-cad-2400.webp" srcset="img/hero-cad-1200.webp 1200w, img/hero-cad-2400.webp 2400w" sizes="(max-width:820px) 200vw, 110vw" width="2400" height="1200" alt="Rede de cabos e postes como desenho de CAD, em fundo escuro.">
+    <img class="map" src="img/hero-map-2400.webp" srcset="img/hero-map-1200.webp 1200w, img/hero-map-2400.webp 2400w" sizes="(max-width:820px) 200vw, 110vw" width="2400" height="1200" alt="A mesma rede sobre a imagem de satélite, seguindo as ruas de Itaúna, Minas Gerais.">
+    <input type="range" min="0" max="100" step="0.5" value="62" aria-label="Comparar o desenho de CAD com o mapa"><i></i>
+  </div>
+  <div class="cap"><span>Cabos de demonstração sobre postes reais do cadastro da ANEEL em Itaúna, MG. Imagem © Esri, Maxar, Earthstar Geographics.</span></div>
+</header>
+
+<main id="main">
+<section id="lugar"><div class="wrap find">
+  <div><h2>A rede não cai mais no oceano</h2><p class="lead">Quem exporta do CAD para o Google Earth conhece o problema: fuso errado, datum antigo ou nenhuma coordenada, e o projeto aparece no meio do mar.</p><p class="lead">O Projetista procura pistas no próprio desenho, nesta ordem, e para na primeira em que pode confiar. Só pergunta quando nada resolve.</p></div>
+  <ol class="clues">
+      <li><div><b>Coordenadas já em graus</b></div></li>
+      <li><div><b>Localização gravada pelo AutoCAD</b><code>GEODATA</code></div></li>
+      <li><div><b>Datum, fuso ou código escritos no desenho</b><code>SIRGAS 2000 · Fuso 23S · MC -45° · EPSG:31983</code></div></li>
+      <li><div><b>Marcas de coordenadas, usadas como pontos de controle</b><code>E=333.400,00  N=7.394.600,00</code></div></li>
+      <li><div><b>Endereço ou CEP no carimbo</b><code>Rua Augusta, 500</code></div></li>
+      <li><div><b>O nome do arquivo e os seus projetos recentes</b></div></li>
+  </ol>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>Os postes já estão lá</h2><p class="lead">Abra o KMZ dos cabos. Os postes vêm do cadastro público da distribuidora na ANEEL, os cabos vão para o centro das ruas e cada um fica apoiado nos seus postes.</p>
+  <figure class="shot"><img src="img/project-pt-1000.webp" srcset="img/project-pt-1000.webp 1000w, img/project-pt-2000.webp 2000w" sizes="(max-width:1260px) 94vw, 1180px" width="2000" height="1250" alt="Tela Projeto: cinco traçados comparados por metros de cabo, postes usados e custo, sobre a imagem de satélite." loading="lazy" decoding="async"><figcaption>O mesmo projeto por cinco caminhos. Cabos de demonstração; postes da ANEEL; preços de referência que você pode trocar.</figcaption></figure>
+  <div class="three">
+      <div><h3>Outros caminhos para comparar</h3><p>O mais curto, o que usa mais postes existentes, um longe do original para redundância e o mais barato.</p></div>
+      <div><h3>A conta inteira</h3><p>Cabo com sobra, caixas, fusões, ferragens, postes novos e aluguel. O orçamento sai em Excel, com fórmulas.</p></div>
+      <div><h3>Correção na mão</h3><p>Puxe um cabo por outro poste e ele refaz o caminho pelas ruas. Dá para mover, criar, excluir e desfazer.</p></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>O que você entrega</h2><p class="lead">O KMZ é só o começo. DXF, prancha e conversão em lote mostram uma prévia antes de salvar.</p>
+  <div class="deliver">
+    <figure><div class="paper"><img src="img/sheet-pt-900.webp" srcset="img/sheet-pt-900.webp 900w, img/sheet-pt-1800.webp 1800w" sizes="(max-width:1000px) 94vw, 660px" width="1800" height="1274" alt="Prancha em PDF com a rede em escala, malha UTM, legenda, norte e carimbo com o logo da empresa." loading="lazy" decoding="async"></div><figcaption>Prancha gerada pelo Projetista, com uma empresa fictícia.</figcaption></figure>
+    <dl class="list">
+      <dt>Prancha em PDF, em escala</dt><dd>De A4 a A0, com malha UTM, legenda, norte, escala gráfica e carimbo com o seu logo.</dd>
+      <dt>KMZ para DXF</dt><dd>O caminho de volta: camadas, blocos com atributos e coordenadas UTM em SIRGAS 2000 ou SAD69.</dd>
+      <dt>Muitos arquivos de uma vez</dt><dd>Solte vários desenhos juntos e receba todos convertidos em um ZIP.</dd>
+      <dt>KMZ do seu jeito</dt><dd>Mude cores, nomes e ícones, crie regras por atributo e ponha uma legenda na tela do Google Earth.</dd>
+      <dt>Apresentações</dt><dd>Um modelo de PowerPoint e uma planilha viram um slide por poste ou uma proposta por cliente.</dd>
+      <dt>Levantamento de quantidades</dt><dd>Metros por camada, áreas e contagem de blocos direto do DWG.</dd>
+    </dl>
+  </div>
+</div></section>
+
+<section class="band" id="empresas"><div class="wrap office">
+  <div><h2>O padrão da sua empresa, em todas as máquinas</h2><p class="lead">Configure uma vez, salve em um arquivo e mande para a equipe.</p></div>
+    <ul class="plain">
+      <li>Nome, logo e responsável técnico nos KMZ e nas pranchas, e o nome nos orçamentos</li>
+      <li>Padrão de camadas: cada POSTE* vira a mesma pasta, com a mesma cor e o mesmo ícone</li>
+      <li>A sua tabela de preços</li>
+      <li>A cor da empresa no programa, ajustada para continuar legível</li>
+    </ul>
+</div>
+<div class="wrap"><figure class="shot"><img src="img/company-pt-1000.webp" srcset="img/company-pt-1000.webp 1000w, img/company-pt-2000.webp 2000w" sizes="(max-width:1260px) 94vw, 1180px" width="2000" height="1250" alt="Seção Empresa: nome, logo, cor do programa e padrão de camadas, com a prévia da folha ao lado." loading="lazy" decoding="async"><figcaption>A seção Empresa mostra o resultado antes de salvar. Empresa fictícia.</figcaption></figure></div></section>
+
+<section><div class="wrap two">
+  <div><h2>Seus projetos ficam com você</h2><p>Os desenhos são abertos e convertidos no seu computador, sem conta e sem envio de arquivos. A internet serve para o fundo do mapa, a busca de endereços, as ruas do OpenStreetMap e os postes da ANEEL.</p></div>
+  <div><h2>Para todo mundo conseguir usar</h2><p>Menus, botões e formulários funcionam pelo teclado e têm nome para leitores de tela. Só desenhar sobre o mapa ainda pede o mouse. Há tema claro e escuro, texto maior e contraste conferido em todas as telas.</p></div>
+</div></section>
+
+<section class="band" id="baixar"><div class="wrap">
+  <h2>Baixar</h2>
+  <div class="block">
+    <div class="cells"><div><span>Programa</span><b>Projetista</b></div><div><span>Versão</span><b id="version">–</b></div><div><span>Data</span><b id="date">–</b></div><div><span>Licença</span><b>GPL-3.0</b></div></div>
+    <div class="os" data-os="windows"><div><h3>Windows</h3><small>Windows 10 e 11</small></div><div class="files"><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="x64-setup\.exe$">Instalador <small></small></a><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="\.msi$">MSI <small></small></a></div></div>
+    <div class="os" data-os="mac"><div><h3>macOS</h3><small>Escolha pelo chip do seu Mac</small></div><div class="files"><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="aarch64\.dmg$">Apple Silicon <small></small></a><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="x64\.dmg$">Intel <small></small></a></div></div>
+    <div class="os" data-os="linux"><div><h3>Linux</h3><small>64 bits</small></div><div class="files"><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="\.AppImage$">AppImage <small></small></a><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="\.deb$">Debian, Ubuntu (.deb) <small></small></a></div></div>
+    <div class="os" data-os="cli"><div><h3>Linha de comando</h3><small>Para scripts e servidores</small></div><div class="files"><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="cli-windows">Windows <small></small></a><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="cli-linux">Linux <small></small></a><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="cli-macos-arm64">Mac M1+ <small></small></a><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="cli-macos-x64">Mac Intel <small></small></a></div></div>
+  </div>
+  <p class="note">Os instaladores ainda não têm assinatura digital, então o sistema avisa na primeira vez. No Windows, clique em <b>Mais informações</b> e depois em <b>Executar assim mesmo</b>. No macOS, libere em <b>Ajustes do Sistema → Privacidade e Segurança</b>.</p>
+  <p class="note"><a href="https://github.com/PJ4All/projetista/releases">Todas as versões e o que mudou em cada uma</a></p>
+</div></section>
+
+<section><div class="wrap ask">
+  <h2>Perguntas</h2>
+  <details><summary>É grátis mesmo?</summary><p>Sim, também para uso comercial. É software livre, sob a licença GPL 3.0: você pode usar, estudar, compartilhar e modificar.</p></details>
+  <details><summary>Preciso ter o AutoCAD?</summary><p>Não. O Projetista lê DWG do R13 ao 2018 e mais novos, além de DXF, sem nenhum outro programa instalado.</p></details>
+  <details><summary>Funciona sem internet?</summary><p>Converter, editar, aplicar regras e gerar DXF, prancha e apresentações, sim. Sem internet ficam de fora o fundo do mapa, a busca de endereços e a primeira busca de postes e ruas de uma região.</p></details>
+  <details><summary>De onde vêm os postes?</summary><p>Da BDGD, a base que as distribuidoras entregam à ANEEL. Ela é pública, mas pode ter erros e atraso: confira em campo antes de executar.</p></details>
+  <details><summary>Os preços do orçamento valem para a minha região?</summary><p>São referências públicas, cada uma com a sua fonte. Troque pelos seus e eles ficam salvos.</p></details>
+</div></section>
+</main>
+<footer><div class="wrap"><p>Projetista, software livre feito no Brasil.</p><a href="https://github.com/PJ4All/projetista">Código-fonte</a><a href="https://github.com/PJ4All/projetista/issues">Relatar um problema</a><a href="en/" lang="en" hreflang="en">English</a></div></footer>
+<script src="site.js" defer></script>
+</body>
+</html>

@@ -13,6 +13,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write;
+use std::sync::LazyLock;
 
 /// Coordinates are (lon, lat).
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +33,32 @@ impl Geom {
             Geom::Line(v) => v.len(),
             Geom::Polygon(r) => r.iter().map(|x| x.len()).sum(),
             Geom::Multi(g) => g.iter().map(|x| x.vertices()).sum(),
+        }
+    }
+    /// Its first vertex.
+    pub fn first(&self) -> Option<(f64, f64)> {
+        match self {
+            Geom::Point(p) => Some(*p),
+            Geom::Line(v) => v.first().copied(),
+            Geom::Polygon(rings) => rings.first()?.first().copied(),
+            Geom::Multi(parts) => parts.first()?.first(),
+        }
+    }
+    /// Whether there is a point in it, also inside a multi-geometry.
+    pub fn has_point(&self) -> bool {
+        match self {
+            Geom::Point(_) => true,
+            Geom::Multi(parts) => parts.iter().any(Geom::has_point),
+            _ => false,
+        }
+    }
+    /// Calls `f` with every run of vertices.
+    pub fn each(&self, f: &mut impl FnMut(&[(f64, f64)])) {
+        match self {
+            Geom::Point(p) => f(&[*p]),
+            Geom::Line(v) => f(v),
+            Geom::Polygon(rings) => rings.iter().for_each(|r| f(r)),
+            Geom::Multi(parts) => parts.iter().for_each(|part| part.each(f)),
         }
     }
     /// The lines in it, also those inside a multi-geometry.
@@ -73,50 +101,90 @@ impl Geom {
             Geom::Multi(g) => g.iter_mut().for_each(|x| x.simplify(tol_m)),
         }
     }
-    fn to_kml(&self, dec: usize) -> String {
-        let c = |v: &[(f64, f64)]| {
-            v.iter()
-                .map(|p| format!("{:.*},{:.*},0", dec, p.0, dec, p.1))
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
+    /// Writes the geometry at the end of `out`.
+    fn to_kml(&self, dec: usize, out: &mut String) {
+        fn coordinates(points: &[(f64, f64)], dec: usize, out: &mut String) {
+            out.push_str("<coordinates>");
+            for (i, p) in points.iter().enumerate() {
+                let space = if i > 0 { " " } else { "" };
+                let _ = write!(out, "{space}{:.*},{:.*},0", dec, p.0, dec, p.1);
+            }
+            out.push_str("</coordinates>");
+        }
         match self {
-            Geom::Point(p) => format!("<Point><coordinates>{}</coordinates></Point>", c(&[*p])),
-            Geom::Line(v) => format!(
-                "<LineString><tessellate>1</tessellate><coordinates>{}</coordinates></LineString>",
-                c(v)
-            ),
-            Geom::Polygon(r) => {
-                let mut s = String::from("<Polygon><tessellate>1</tessellate>");
-                for (i, ring) in r.iter().enumerate() {
+            Geom::Point(p) => {
+                out.push_str("<Point>");
+                coordinates(&[*p], dec, out);
+                out.push_str("</Point>");
+            }
+            Geom::Line(v) => {
+                out.push_str("<LineString><tessellate>1</tessellate>");
+                coordinates(v, dec, out);
+                out.push_str("</LineString>");
+            }
+            Geom::Polygon(rings) => {
+                out.push_str("<Polygon><tessellate>1</tessellate>");
+                for (i, ring) in rings.iter().enumerate() {
                     let tag = if i == 0 {
                         "outerBoundaryIs"
                     } else {
                         "innerBoundaryIs"
                     };
-                    s += &format!(
-                        "<{tag}><LinearRing><coordinates>{}</coordinates></LinearRing></{tag}>",
-                        c(ring)
-                    );
+                    let _ = write!(out, "<{tag}><LinearRing>");
+                    coordinates(ring, dec, out);
+                    let _ = write!(out, "</LinearRing></{tag}>");
                 }
-                s + "</Polygon>"
+                out.push_str("</Polygon>");
             }
-            Geom::Multi(g) => format!(
-                "<MultiGeometry>{}</MultiGeometry>",
-                g.iter().map(|x| x.to_kml(dec)).collect::<String>()
-            ),
+            Geom::Multi(parts) => {
+                out.push_str("<MultiGeometry>");
+                parts.iter().for_each(|part| part.to_kml(dec, out));
+                out.push_str("</MultiGeometry>");
+            }
         }
     }
-    pub fn to_geojson(&self) -> Value {
-        let c = |v: &[(f64, f64)]| v.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>();
-        match self {
-            Geom::Point(p) => json!({"type":"Point","coordinates":[p.0,p.1]}),
-            Geom::Line(v) => json!({"type":"LineString","coordinates":c(v)}),
-            Geom::Polygon(r) => {
-                json!({"type":"Polygon","coordinates":r.iter().map(|x| c(x)).collect::<Vec<_>>()})
+    fn write_geojson(&self, out: &mut String) {
+        // Eight decimals are a millimetre; a coordinate has no use for more.
+        fn run(v: &[(f64, f64)], out: &mut String) {
+            out.push('[');
+            for (i, p) in v.iter().enumerate() {
+                let comma = if i > 0 { "," } else { "" };
+                let _ = write!(out, "{comma}[{:.8},{:.8}]", p.0, p.1);
             }
-            Geom::Multi(g) => {
-                json!({"type":"GeometryCollection","geometries":g.iter().map(|x| x.to_geojson()).collect::<Vec<_>>()})
+            out.push(']');
+        }
+        match self {
+            Geom::Point(p) => {
+                let _ = write!(
+                    out,
+                    "{{\"type\":\"Point\",\"coordinates\":[{:.8},{:.8}]}}",
+                    p.0, p.1
+                );
+            }
+            Geom::Line(v) => {
+                out.push_str("{\"type\":\"LineString\",\"coordinates\":");
+                run(v, out);
+                out.push('}');
+            }
+            Geom::Polygon(rings) => {
+                out.push_str("{\"type\":\"Polygon\",\"coordinates\":[");
+                for (i, ring) in rings.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    run(ring, out);
+                }
+                out.push_str("]}");
+            }
+            Geom::Multi(parts) => {
+                out.push_str("{\"type\":\"GeometryCollection\",\"geometries\":[");
+                for (i, part) in parts.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    part.write_geojson(out);
+                }
+                out.push_str("]}");
             }
         }
     }
@@ -151,8 +219,9 @@ impl Style {
         );
         self
     }
-    fn to_kml(&self, id: &str) -> String {
-        let mut s = format!("<Style id=\"{}\">", esc(id));
+    /// What goes inside `<Style>`. Equal styles have equal text.
+    fn to_kml(&self) -> String {
+        let mut s = String::new();
         if self.icon_color.is_some() || self.icon_href.is_some() || self.icon_scale.is_some() {
             s += "<IconStyle>";
             if let Some(c) = &self.icon_color {
@@ -182,7 +251,7 @@ impl Style {
         if let Some(c) = &self.fill_color {
             s += &format!("<PolyStyle><color>{c}</color></PolyStyle>");
         }
-        s + "</Style>\n"
+        s
     }
     /// The colour that best represents this style, as "#rrggbb".
     pub fn main_hex(&self, kind: &str) -> String {
@@ -288,7 +357,13 @@ pub struct Doc {
     pub groups: Vec<String>,
     /// Elements the model cannot keep, by tag name.
     pub dropped: BTreeMap<String, usize>,
+    /// Who made the file: the description of the whole document.
+    pub about: String,
+    /// The company's logo (PNG), shown in a corner of Google Earth.
+    pub logo: Option<Vec<u8>>,
 }
+
+const LOGO: &str = "files/company.png";
 
 pub const ROOT_GROUP: &str = "(no folder)";
 
@@ -387,11 +462,15 @@ fn parse_style(n: roxmltree::Node) -> Style {
 
 /// Attribute tables that GIS exports put in the description as HTML.
 fn html_table_fields(desc: &str) -> BTreeMap<String, String> {
-    let re = regex::Regex::new(
-        r"(?is)<t[dh][^>]*>\s*([^<]{1,60}?)\s*</t[dh]>\s*<td[^>]*>\s*([^<]*?)\s*</td>",
-    )
-    .unwrap();
-    re.captures_iter(desc)
+    // Once for the whole program: this runs for every placemark.
+    static CELLS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?is)<t[dh][^>]*>\s*([^<]{1,60}?)\s*</t[dh]>\s*<td[^>]*>\s*([^<]*?)\s*</td>",
+        )
+        .unwrap()
+    });
+    CELLS
+        .captures_iter(desc)
         .map(|c| (c[1].trim().to_string(), c[2].trim().to_string()))
         .collect()
 }
@@ -465,6 +544,8 @@ pub fn parse(kml_text: &str, fallback_name: &str) -> Result<Doc> {
         let n = root
             .descendants()
             .filter(|n| n.tag_name().name() == tag)
+            // The company's logo is put back when the file is saved.
+            .filter(|n| !child(*n, "Icon").is_some_and(|i| child_text(i, "href") == LOGO))
             .count();
         if n > 0 {
             out.dropped.insert(tag.to_string(), n);
@@ -686,15 +767,14 @@ pub fn apply(doc: &Doc, e: &Edits) -> (Doc, EditReport) {
     }
     rep.placemarks_out = out.placemarks.len();
     rep.vertices_out = out.placemarks.iter().map(|p| p.geom.vertices()).sum();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for p in &out.placemarks {
+        *counts.entry(&p.group).or_default() += 1;
+    }
     rep.groups = out
         .groups
         .iter()
-        .map(|g| {
-            (
-                g.clone(),
-                out.placemarks.iter().filter(|p| &p.group == g).count(),
-            )
-        })
+        .map(|g| (g.clone(), counts[g.as_str()]))
         .collect();
     (out, rep)
 }
@@ -703,41 +783,49 @@ pub fn apply(doc: &Doc, e: &Edits) -> (Doc, EditReport) {
 
 /// Serialises a document. Groups become (nested) folders; identical styles are shared.
 pub fn to_kml(doc: &Doc, decimals: usize, legend: Option<&Legend>) -> String {
-    let mut style_ids: Vec<Style> = vec![];
+    let mut style_ids: HashMap<String, usize> = HashMap::new();
     let mut styles = String::new();
-    let mut id_of = |s: &Style| -> String {
-        if let Some(i) = style_ids.iter().position(|x| x == s) {
-            return format!("s{i}");
-        }
-        style_ids.push(s.clone());
-        let id = format!("s{}", style_ids.len() - 1);
-        styles += &s.to_kml(&id);
-        id
-    };
+    // Items of a folder usually share their style with the one before.
+    let mut last: Option<(&Style, usize)> = None;
     // group -> placemark xml
     let mut body: BTreeMap<&str, String> = BTreeMap::new();
     for p in &doc.placemarks {
-        let sid = id_of(&p.style);
-        let mut x = format!("<Placemark><name>{}</name>", esc(&p.name));
+        let sid = match last {
+            Some((style, id)) if *style == p.style => id,
+            _ => {
+                let (text, next) = (p.style.to_kml(), style_ids.len());
+                *style_ids.entry(text).or_insert_with_key(|text| {
+                    let _ = writeln!(styles, "<Style id=\"s{next}\">{text}</Style>");
+                    next
+                })
+            }
+        };
+        last = Some((&p.style, sid));
+        let x = body.entry(p.group.as_str()).or_default();
+        let _ = write!(x, "<Placemark><name>{}</name>", esc(&p.name));
         if !p.description.is_empty() {
-            x += &format!("<description>{}</description>", esc(&p.description));
+            let _ = write!(x, "<description>{}</description>", esc(&p.description));
         }
-        x += &format!("<styleUrl>#{sid}</styleUrl>");
-        let fields: Vec<_> = p
+        let _ = write!(x, "<styleUrl>#s{sid}</styleUrl>");
+        let mut fields = p
             .fields
             .iter()
             .filter(|(k, _)| !k.starts_with('_') && !k.is_empty())
-            .collect();
-        if !fields.is_empty() {
-            x += "<ExtendedData>";
+            .peekable();
+        if fields.peek().is_some() {
+            x.push_str("<ExtendedData>");
             for (k, v) in fields {
-                x += &format!("<Data name=\"{}\"><value>{}</value></Data>", esc(k), esc(v));
+                let _ = write!(
+                    x,
+                    "<Data name=\"{}\"><value>{}</value></Data>",
+                    esc(k),
+                    esc(v)
+                );
             }
-            x += "</ExtendedData>";
+            x.push_str("</ExtendedData>");
         }
-        x += &p.geom.to_kml(decimals);
-        x += "</Placemark>\n";
-        body.entry(p.group.as_str()).or_default().push_str(&x);
+        p.geom.to_kml(decimals, x);
+        x.push_str("</Placemark>\n");
     }
     // Build nested folders from "A / B" paths, in group order.
     let mut out = String::new();
@@ -766,6 +854,13 @@ pub fn to_kml(doc: &Doc, decimals: usize, legend: Option<&Legend>) -> String {
         out += "</Folder>\n";
     }
     let mut overlay = String::new();
+    if doc.logo.is_some() {
+        overlay = format!(
+            "<ScreenOverlay><name>Logo</name><Icon><href>{LOGO}</href></Icon>\
+<overlayXY x=\"0\" y=\"0\" xunits=\"fraction\" yunits=\"fraction\"/><screenXY x=\"0.01\" y=\"0.06\" xunits=\"fraction\" yunits=\"fraction\"/>\
+<size x=\"0\" y=\"64\" xunits=\"pixels\" yunits=\"pixels\"/></ScreenOverlay>\n"
+        );
+    }
     if let Some(l) = legend.filter(|l| !l.png_b64.is_empty()) {
         let (x, y, ox, oy) = match l.position.as_str() {
             "top-left" => (0.0, 1.0, 0.0, 1.0),
@@ -773,10 +868,11 @@ pub fn to_kml(doc: &Doc, decimals: usize, legend: Option<&Legend>) -> String {
             "bottom-right" => (1.0, 0.0, 1.0, 0.0),
             _ => (1.0, 1.0, 1.0, 1.0),
         };
-        overlay = format!(
+        let _ = writeln!(
+            overlay,
             "<ScreenOverlay><name>{}</name><Icon><href>files/legend.png</href></Icon>\
 <overlayXY x=\"{ox}\" y=\"{oy}\" xunits=\"fraction\" yunits=\"fraction\"/><screenXY x=\"{x}\" y=\"{y}\" xunits=\"fraction\" yunits=\"fraction\"/>\
-<size x=\"0\" y=\"0\" xunits=\"pixels\" yunits=\"pixels\"/></ScreenOverlay>\n",
+<size x=\"0\" y=\"0\" xunits=\"pixels\" yunits=\"pixels\"/></ScreenOverlay>",
             esc(if l.title.is_empty() {
                 "Legend"
             } else {
@@ -784,8 +880,13 @@ pub fn to_kml(doc: &Doc, decimals: usize, legend: Option<&Legend>) -> String {
             })
         );
     }
+    let about = if doc.about.is_empty() {
+        String::new()
+    } else {
+        format!("<description>{}</description>", esc(&doc.about))
+    };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>{}</name>\n{styles}{overlay}{out}</Document></kml>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>{}</name>{about}\n{styles}{overlay}{out}</Document></kml>\n",
         esc(&doc.name)
     )
 }
@@ -794,6 +895,9 @@ pub fn to_kml(doc: &Doc, decimals: usize, legend: Option<&Legend>) -> String {
 pub fn to_kmz(doc: &Doc, decimals: usize, legend: Option<&Legend>) -> Result<Vec<u8>> {
     use base64::Engine;
     let mut extra = vec![];
+    if let Some(png) = &doc.logo {
+        extra.push((LOGO.to_string(), png.clone()));
+    }
     if let Some(l) = legend.filter(|l| !l.png_b64.is_empty()) {
         let b64 = l.png_b64.split(',').next_back().unwrap_or("");
         extra.push((
@@ -806,54 +910,85 @@ pub fn to_kmz(doc: &Doc, decimals: usize, legend: Option<&Legend>) -> Result<Vec
     kml::kmz_bytes(&to_kml(doc, decimals, legend), &extra)
 }
 
-/// GeoJSON for the in-app viewer. Properties carry the fields plus `_group`,
-/// `_name`, `_color`, `_fill`, `_fill_opacity`, `_width`, `_i` (placemark index).
-pub fn to_geojson(doc: &Doc) -> Value {
-    let feats: Vec<Value> = doc
-        .placemarks
+/// GeoJSON for the in-app viewer. Properties carry the fields plus `_group`, `_name`, `_color`,
+/// `_fill`, `_fill_opacity`, `_width` and `_i` (placemark index).
+///
+/// It is written directly as text: for the large files people open, building it as a tree of
+/// values took longer than everything else together.
+pub fn geojson_text(doc: &Doc) -> String {
+    let quoted = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
+    let mut out = String::with_capacity(doc.placemarks.len() * 320);
+    out.push_str("{\"type\":\"FeatureCollection\",\"features\":[");
+    for (i, p) in doc.placemarks.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"type\":\"Feature\",\"geometry\":");
+        p.geom.write_geojson(&mut out);
+        out.push_str(",\"properties\":{");
+        for (k, v) in &p.fields {
+            // Ours win over fields of the file with the same name.
+            if !VIEWER_KEYS.contains(&k.as_str()) {
+                let _ = write!(out, "{}:{},", quoted(k), quoted(v));
+            }
+        }
+        let main = p.style.main_hex(p.geom.kind());
+        let fill = p.style.fill_color.as_deref();
+        let _ = write!(
+            out,
+            "\"_i\":{i},\"_group\":{},\"_name\":{},\"_color\":{},\"_fill\":{},\"_fill_opacity\":{},\"_width\":{}}}}}",
+            quoted(&p.group),
+            quoted(&p.name),
+            quoted(&main),
+            quoted(&fill.map(kml::to_hex).unwrap_or_else(|| main.clone())),
+            fill.map(kml::alpha).unwrap_or(0.35),
+            p.style.width.filter(|w| w.is_finite()).unwrap_or(2.0),
+        );
+    }
+    out.push_str("]}");
+    out
+}
+
+/// What the viewer needs of each item, beside its fields.
+const VIEWER_KEYS: [&str; 7] = [
+    "_i",
+    "_group",
+    "_name",
+    "_color",
+    "_fill",
+    "_fill_opacity",
+    "_width",
+];
+
+/// The groups that have items, each with its first one.
+pub fn first_of_groups(doc: &Doc) -> Vec<(&str, &Placemark)> {
+    let mut first: HashMap<&str, &Placemark> = HashMap::new();
+    for p in &doc.placemarks {
+        first.entry(&p.group).or_insert(p);
+    }
+    doc.groups
         .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let mut props = serde_json::to_value(&p.fields).unwrap_or(json!({}));
-            let kind = p.geom.kind();
-            props["_i"] = json!(i);
-            props["_group"] = json!(p.group);
-            props["_name"] = json!(p.name);
-            props["_color"] = json!(p.style.main_hex(kind));
-            props["_fill"] = json!(
-                p.style
-                    .fill_color
-                    .as_deref()
-                    .map(kml::to_hex)
-                    .unwrap_or_else(|| p.style.main_hex(kind))
-            );
-            props["_fill_opacity"] = json!(
-                p.style
-                    .fill_color
-                    .as_deref()
-                    .map(kml::alpha)
-                    .unwrap_or(0.35)
-            );
-            props["_width"] = json!(p.style.width.unwrap_or(2.0));
-            json!({"type":"Feature","geometry":p.geom.to_geojson(),"properties":props})
-        })
-        .collect();
-    json!({"type":"FeatureCollection","features":feats})
+        .filter_map(|g| Some((g.as_str(), *first.get(g.as_str())?)))
+        .collect()
 }
 
 /// Summary of groups for the editor sidebar.
 pub fn group_summary(doc: &Doc) -> Vec<Value> {
+    let mut by_group: HashMap<&str, Vec<&Placemark>> = HashMap::new();
+    for p in &doc.placemarks {
+        by_group.entry(&p.group).or_default().push(p);
+    }
     doc.groups
         .iter()
         .map(|g| {
-            let items: Vec<&Placemark> = doc.placemarks.iter().filter(|p| &p.group == g).collect();
+            let items = by_group.get(g.as_str()).map_or(&[][..], Vec::as_slice);
             let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
-            let mut fields: Vec<String> = vec![];
-            for p in &items {
+            let mut fields: Vec<&str> = vec![];
+            for p in items {
                 *kinds.entry(p.geom.kind()).or_default() += 1;
                 for k in p.fields.keys() {
-                    if !k.starts_with('_') && !fields.contains(k) {
-                        fields.push(k.clone());
+                    if !k.starts_with('_') && !fields.contains(&k.as_str()) {
+                        fields.push(k);
                     }
                 }
             }
@@ -943,6 +1078,23 @@ mod tests {
             Some("ff00ff00")
         );
         assert!(kml::read_bytes(&bytes).unwrap().contains("ScreenOverlay"));
+    }
+
+    #[test]
+    fn the_geojson_text_is_valid() {
+        let mut d = parse(SAMPLE, "x").unwrap();
+        d.placemarks[0].name = "a \"quote\" \\ and\nline".into();
+        d.placemarks[0]
+            .fields
+            .insert("_name".into(), "clash".into());
+        let v: Value = serde_json::from_str(&geojson_text(&d)).unwrap();
+        let f = &v["features"][0];
+        assert_eq!(f["properties"]["_name"], d.placemarks[0].name);
+        assert_eq!(f["properties"]["state"], "bad");
+        assert_eq!(f["geometry"]["coordinates"][0], -46.6);
+        let line = &v["features"][1];
+        assert_eq!(line["properties"]["_width"], 5.0);
+        assert_eq!(line["geometry"]["coordinates"].as_array().unwrap().len(), 4);
     }
 
     #[test]

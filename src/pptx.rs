@@ -100,7 +100,7 @@ fn open_zip(path: &Path) -> Result<Vec<(String, Vec<u8>)>> {
         let mut f = z.by_index(i)?;
         let mut b = vec![];
         f.read_to_end(&mut b)?;
-        v.push((f.name().to_string(), b));
+        v.push((f.name()?.to_string(), b));
     }
     Ok(v)
 }

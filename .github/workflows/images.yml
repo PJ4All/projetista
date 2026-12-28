@@ -1,0 +1,47 @@
+name: Images
+
+# Takes the site's and the README's pictures of the program again and commits
+# them to the branch. To ask for it, change something in tools/site-images.
+on:
+  push:
+    branches-ignore: [main]
+    paths: ["tools/site-images/**", ".github/workflows/images.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  images:
+    name: Take the pictures
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: cargo build -p projetista
+      - run: npm install --no-save playwright sharp && npx playwright install --with-deps chromium
+      - name: Take the pictures
+        run: |
+          mkdir -p "$RUNNER_TEMP/data" && tar -xJf tools/site-images/map-data.tar.xz -C "$RUNNER_TEMP/data"
+          PROJETISTA_CACHE="$RUNNER_TEMP/data" ./target/debug/projetista ui --no-browser --port 7878 &
+          PROJETISTA_CACHE="$RUNNER_TEMP/empty" ./target/debug/projetista ui --no-browser --port 7978 &
+          sleep 2
+          node tests/e2e/ui.js http://127.0.0.1:7978 "$RUNNER_TEMP/shots"
+          node tools/site-images/capture.js http://127.0.0.1:7878 "$RUNNER_TEMP/shots"
+      - name: Commit them
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/img docs/screenshots
+          git diff --cached --quiet && exit 0
+          git commit -m "Take the pictures of the program again"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"

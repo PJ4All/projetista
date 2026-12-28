@@ -222,7 +222,7 @@ function budgetSheets({title, name, source, cost, cables, poles, files, compare}
   const names = cables.map(cable => cable.name), points = costPoints(cost, files, names), sheets = [];
 
   // The budget: each total is a formula, so changing a price in Excel changes the sum.
-  const rows = [[look(title, 'title')], [look([name, today].filter(Boolean).join(' · '), 'note')], [], head(['item', 'unit', 'quantity', 'price', 'total'])];
+  const rows = [[look(title, 'title')], [look([company.name, name, today].filter(Boolean).join(' · '), 'note')], [], head(['item', 'unit', 'quantity', 'price', 'total'])];
   const item = (label, unit, quantity, price, whole) => {
     if (!quantity) return;
     const n = rows.length + 1;

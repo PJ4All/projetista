@@ -6,7 +6,12 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  # Builds again the files of a version, when some of them failed.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version to build again, e.g. v0.10.0"
+        required: true
 
 permissions:
   contents: write
@@ -24,8 +29,14 @@ jobs:
           fetch-depth: 0
       - id: v
         name: New version?
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          if [[ -n "$INPUT_TAG" ]]; then
+            tag="$INPUT_TAG"
+            git rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "no tag $tag"; exit 1; }
+            release=true
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             tag="${GITHUB_REF#refs/tags/}"
             release=true
           else
@@ -36,7 +47,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
       - name: Create the release
-        if: steps.v.outputs.release == 'true'
+        if: steps.v.outputs.release == 'true' && !inputs.tag
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.v.outputs.tag }}
@@ -55,14 +66,17 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, bundles: "nsis,msi" }
-          - { os: macos-latest, target: aarch64-apple-darwin, bundles: dmg }
-          - { os: macos-latest, target: x86_64-apple-darwin, bundles: dmg }
+          # Both Macs on one machine: there are few of them, and waiting for two has failed.
+          - { os: macos-latest, target: aarch64-apple-darwin, also: x86_64-apple-darwin, bundles: dmg }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, bundles: "deb,appimage" }
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }}${{ matrix.also && format(',{0}', matrix.also) }}
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -72,13 +86,23 @@ jobs:
       - name: Build installers
         working-directory: app
         run: npx --yes @tauri-apps/cli@^2 build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: Build for Intel Macs, and the command line of both
+        if: runner.os == 'macOS'
+        run: |
+          (cd app && npx --yes @tauri-apps/cli@^2 build --ci --target ${{ matrix.also }} --bundles dmg)
+          mkdir -p dist
+          for pair in aarch64-apple-darwin:arm64 x86_64-apple-darwin:x64; do
+            cargo build -p projetista --release --locked --target "${pair%%:*}"
+            cp "target/${pair%%:*}/release/projetista" "dist/projetista-cli-macos-${pair##*:}"
+          done
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.version.outputs.tag }}
           files: |
             target/${{ matrix.target }}/release/bundle/nsis/*.exe
             target/${{ matrix.target }}/release/bundle/msi/*.msi
-            target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            target/*/release/bundle/dmg/*.dmg
+            dist/projetista-cli-macos-*
             target/${{ matrix.target }}/release/bundle/deb/*.deb
             target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
           generate_release_notes: true
@@ -90,18 +114,20 @@ jobs:
     if: needs.version.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, exe: projetista.exe, asset: projetista-cli-windows-x64.exe }
-          - { os: macos-latest, target: aarch64-apple-darwin, exe: projetista, asset: projetista-cli-macos-arm64 }
-          - { os: macos-latest, target: x86_64-apple-darwin, exe: projetista, asset: projetista-cli-macos-x64 }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, exe: projetista, asset: projetista-cli-linux-x64 }
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p projetista --release --locked --target ${{ matrix.target }}
       - name: Package
         shell: bash
         run: |

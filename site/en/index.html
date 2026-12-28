@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projetista: from DWG to KMZ, in the right place</title>
+<meta name="description" content="Free software for network designers: opens DWG and DXF in the right place on the map, fetches utility poles in Brazil, compares routes and makes KMZ, DXF, PDF sheets and budgets in Excel.">
+<link rel="canonical" href="https://pj4all.github.io/projetista/en/">
+<link rel="alternate" hreflang="pt-BR" href="https://pj4all.github.io/projetista/">
+<link rel="alternate" hreflang="en" href="https://pj4all.github.io/projetista/en/">
+<link rel="alternate" hreflang="x-default" href="https://pj4all.github.io/projetista/">
+<link rel="icon" type="image/svg+xml" href="../img/logo.svg">
+<meta name="theme-color" content="#0f141b">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Projetista: from DWG to KMZ, in the right place">
+<meta property="og:description" content="Free software for network designers: opens DWG and DXF in the right place on the map, fetches utility poles in Brazil, compares routes and makes KMZ, DXF, PDF sheets and budgets in Excel.">
+<meta property="og:image" content="https://pj4all.github.io/projetista/img/share.jpg">
+<meta property="og:url" content="https://pj4all.github.io/projetista/en/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="../fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Projetista","applicationCategory":"DesignApplication","operatingSystem":"Windows, macOS, Linux","license":"https://www.gnu.org/licenses/gpl-3.0.html","url":"https://pj4all.github.io/projetista/","offers":{"@type":"Offer","price":"0","priceCurrency":"BRL"}}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="./"><img src="../img/logo.svg" width="36" height="36" alt="">Projetista</a>
+    <nav aria-label="Page"><a class="far" href="#place">How it works</a><a class="far" href="#companies">For companies</a><a href="#download">Download</a><a class="far" href="https://github.com/PJ4All/projetista">GitHub</a><a href="../" lang="pt-BR" hreflang="pt-BR">PT</a></nav>
+  </div>
+  <div class="wrap hero"><div>
+    <h1>From DWG to KMZ, in the right place.</h1>
+    <p>Projetista works out where the drawing belongs on the map. Then it takes the network to the poles, the sheet and the budget.</p>
+    <div class="go"><a class="btn" id="get" href="#download"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span>Download Projetista</span></a><a href="#download">Other systems</a></div>
+    <small>Free, in English and Portuguese, for Windows, macOS and Linux.</small>
+  </div></div>
+  <div class="cmp">
+    <img src="../img/hero-cad-2400.webp" srcset="../img/hero-cad-1200.webp 1200w, ../img/hero-cad-2400.webp 2400w" sizes="(max-width:820px) 200vw, 110vw" width="2400" height="1200" alt="A network of cables and poles as a CAD drawing, on a dark background.">
+    <img class="map" src="../img/hero-map-2400.webp" srcset="../img/hero-map-1200.webp 1200w, ../img/hero-map-2400.webp 2400w" sizes="(max-width:820px) 200vw, 110vw" width="2400" height="1200" alt="The same network over the satellite picture, following the streets of Itaúna, Brazil.">
+    <input type="range" min="0" max="100" step="0.5" value="62" aria-label="Compare the CAD drawing with the map"><i></i>
+  </div>
+  <div class="cap"><span>Demonstration cables on real poles from the Brazilian regulator’s register, in Itaúna. Imagery © Esri, Maxar, Earthstar Geographics.</span></div>
+</header>
+
+<main id="main">
+<section id="place"><div class="wrap find">
+  <div><h2>The network no longer lands in the ocean</h2><p class="lead">Anyone who exports from CAD to Google Earth knows the problem: a wrong zone, an old datum or no coordinates at all, and the project shows up in the middle of the sea.</p><p class="lead">Projetista looks for clues in the drawing itself, in this order, and stops at the first one it can trust. It asks only when nothing else works.</p></div>
+  <ol class="clues">
+      <li><div><b>Coordinates already in degrees</b></div></li>
+      <li><div><b>The location stored by AutoCAD</b><code>GEODATA</code></div></li>
+      <li><div><b>Datum, zone or code written in the drawing</b><code>SIRGAS 2000 · Zone 23S · MC -45° · EPSG:31983</code></div></li>
+      <li><div><b>Coordinate marks, used as control points</b><code>E=333.400,00  N=7.394.600,00</code></div></li>
+      <li><div><b>An address or postal code in the title block</b><code>Rua Augusta, 500</code></div></li>
+      <li><div><b>The name of the file and your recent projects</b></div></li>
+  </ol>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>The poles are already there</h2><p class="lead">Open the KMZ of the cables. In Brazil, the poles come from the distributor’s public register at ANEEL, the cables go to the centre of the streets, and each one is hung on its poles.</p>
+  <figure class="shot"><img src="../img/project-en-1000.webp" srcset="../img/project-en-1000.webp 1000w, ../img/project-en-2000.webp 2000w" sizes="(max-width:1260px) 94vw, 1180px" width="2000" height="1250" alt="The Project screen: five routes compared by metres of cable, poles used and cost, over the satellite picture." loading="lazy" decoding="async"><figcaption>The same project by five routes. Demonstration cables; poles from ANEEL; reference prices you can change.</figcaption></figure>
+  <div class="three">
+      <div><h3>Other routes to compare</h3><p>The shortest, the one with the most existing poles, one away from the original for redundancy, and the cheapest.</p></div>
+      <div><h3>The whole sum</h3><p>Cable with slack, boxes, splices, fittings, new poles and rent. The budget comes out in Excel, with formulas.</p></div>
+      <div><h3>Corrected by hand</h3><p>Pull a cable through another pole and it finds its way by the streets. Move, add, delete and undo.</p></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>What you deliver</h2><p class="lead">The KMZ is only the beginning. DXF, sheets and batches show a preview before you save.</p>
+  <div class="deliver">
+    <figure><div class="paper"><img src="../img/sheet-en-900.webp" srcset="../img/sheet-en-900.webp 900w, ../img/sheet-en-1800.webp 1800w" sizes="(max-width:1000px) 94vw, 660px" width="1800" height="1274" alt="A PDF sheet with the network to scale, UTM grid, legend, north arrow and title block with the company’s logo." loading="lazy" decoding="async"></div><figcaption>A sheet made by Projetista, for a made-up company.</figcaption></figure>
+    <dl class="list">
+      <dt>PDF sheets, to scale</dt><dd>From A4 to A0, with UTM grid, legend, north arrow, scale bar and a title block with your logo.</dd>
+      <dt>KMZ to DXF</dt><dd>The way back: layers, blocks with attributes and UTM coordinates in SIRGAS 2000 (same as WGS 84) or SAD69.</dd>
+      <dt>Many files at once</dt><dd>Drop several drawings together and get them all converted in one ZIP.</dd>
+      <dt>KMZ your way</dt><dd>Change colours, names and icons, write rules by attribute and put a legend on the Google Earth screen.</dd>
+      <dt>Presentations</dt><dd>A PowerPoint template and a spreadsheet become one slide per pole or one proposal per client.</dd>
+      <dt>Quantity takeoff</dt><dd>Metres by layer, areas and block counts straight from the DWG.</dd>
+    </dl>
+  </div>
+</div></section>
+
+<section class="band" id="companies"><div class="wrap office">
+  <div><h2>Your company’s standard, on every computer</h2><p class="lead">Set it up once, save it to a file and send it to the team.</p></div>
+    <ul class="plain">
+      <li>Name, logo and responsible engineer on KMZ files and sheets, and the name on budgets</li>
+      <li>Layer standard: every POLE* becomes the same folder, with the same colour and icon</li>
+      <li>Your own price table</li>
+      <li>The company’s colour in the program, adjusted so it stays readable</li>
+    </ul>
+</div>
+<div class="wrap"><figure class="shot"><img src="../img/company-en-1000.webp" srcset="../img/company-en-1000.webp 1000w, ../img/company-en-2000.webp 2000w" sizes="(max-width:1260px) 94vw, 1180px" width="2000" height="1250" alt="The Company section: name, logo, colour of the program and layer standard, with a preview of the sheet beside them." loading="lazy" decoding="async"><figcaption>The Company section shows the result before you save. Made-up company.</figcaption></figure></div></section>
+
+<section><div class="wrap two">
+  <div><h2>Your projects stay with you</h2><p>Drawings are opened and converted on your computer, with no account and no uploads. The internet is used for the map background, address search, OpenStreetMap streets and ANEEL poles.</p></div>
+  <div><h2>Made for everyone to use</h2><p>Menus, buttons and forms work from the keyboard and have names for screen readers. Only drawing on the map still needs a mouse. There are light and dark themes, larger text, and contrast checked on every screen.</p></div>
+</div></section>
+
+<section class="band" id="download"><div class="wrap">
+  <h2>Download</h2>
+  <div class="block">
+    <div class="cells"><div><span>Program</span><b>Projetista</b></div><div><span>Version</span><b id="version">–</b></div><div><span>Date</span><b id="date">–</b></div><div><span>License</span><b>GPL-3.0</b></div></div>
+    <div class="os" data-os="windows"><div><h3>Windows</h3><small>Windows 10 and 11</small></div><div class="files"><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="x64-setup\.exe$">Installer <small></small></a><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="\.msi$">MSI <small></small></a></div></div>
+    <div class="os" data-os="mac"><div><h3>macOS</h3><small>Choose by your Mac’s chip</small></div><div class="files"><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="aarch64\.dmg$">Apple Silicon <small></small></a><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="x64\.dmg$">Intel <small></small></a></div></div>
+    <div class="os" data-os="linux"><div><h3>Linux</h3><small>64-bit</small></div><div class="files"><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="\.AppImage$">AppImage <small></small></a><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="\.deb$">Debian, Ubuntu (.deb) <small></small></a></div></div>
+    <div class="os" data-os="cli"><div><h3>Command line</h3><small>For scripts and servers</small></div><div class="files"><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="cli-windows">Windows <small></small></a><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="cli-linux">Linux <small></small></a><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="cli-macos-arm64">Mac M1+ <small></small></a><a href="https://github.com/PJ4All/projetista/releases/latest" data-file="cli-macos-x64">Mac Intel <small></small></a></div></div>
+  </div>
+  <p class="note">The installers are not digitally signed yet, so the system warns you the first time. On Windows, click <b>More info</b> and then <b>Run anyway</b>. On macOS, allow it in <b>System Settings → Privacy &amp; Security</b>.</p>
+  <p class="note"><a href="https://github.com/PJ4All/projetista/releases">All versions and what changed in each</a></p>
+</div></section>
+
+<section><div class="wrap ask">
+  <h2>Questions</h2>
+  <details><summary>Is it really free?</summary><p>Yes, for commercial use too. It is free software under the GPL 3.0 license: you may use, study, share and modify it.</p></details>
+  <details><summary>Do I need AutoCAD?</summary><p>No. Projetista reads DWG from R13 to 2018 and later, and DXF, with no other program installed.</p></details>
+  <details><summary>Does it work offline?</summary><p>Converting, editing, applying rules and making DXF, sheets and presentations, yes. Without internet there is no map background, no address search and no first search for the poles and streets of an area.</p></details>
+  <details><summary>Where do the poles come from?</summary><p>From the BDGD, the database Brazilian distributors hand to the regulator, ANEEL. It is public, but it may have errors and be out of date: check on site before you build. Outside Brazil, the other tools work the same.</p></details>
+  <details><summary>Do the budget prices apply to my region?</summary><p>They are public references from Brazil, each with its source. Put in your own and they stay saved.</p></details>
+</div></section>
+</main>
+<footer><div class="wrap"><p>Projetista, free software made in Brazil.</p><a href="https://github.com/PJ4All/projetista">Source code</a><a href="https://github.com/PJ4All/projetista/issues">Report a problem</a><a href="../" lang="pt-BR" hreflang="pt-BR">Português</a></div></footer>
+<script src="../site.js" defer></script>
+</body>
+</html>

@@ -19,7 +19,7 @@ const store = {
 // Preferences live in one localStorage entry, merged over the defaults. The settings
 // drawer (gear in the top bar) edits them; every change applies at once.
 const DEFAULTS = {
-  lang: 'system', theme: 'system', density: 'comfortable', glass: true,
+  lang: 'system', theme: 'system', density: 'comfortable', glass: true, large: false,
   basemap: 'satellite', labels: 'md', coords: true, coordfmt: 'dd',
   datum: '', online: true, texts: true, step: '1',
   recent: true,
@@ -43,9 +43,12 @@ function applyLook() {
   h.classList.toggle('compact', settings.density === 'compact');
   h.classList.toggle('no-coords', !settings.coords);
   h.classList.toggle('no-glass', !settings.glass);
+  h.classList.toggle('large', !!settings.large);
+  if (typeof applyBrand === 'function') applyBrand();
 }
-applyLook();
 darkMq.addEventListener('change', () => settings.theme === 'system' && applyLook());
+// office.js, which adds the company's colour, is loaded later and calls applyBrand() itself.
+applyLook();
 function recent() { return settings.recent ? store.get('recent', []) : []; }
 
 // ------------------------------------------------------------------ i18n
@@ -62,6 +65,7 @@ function applyI18n() {
   $$('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
   $$('[data-i18n-html]').forEach(el => { el.innerHTML = t(el.dataset.i18nHtml); });
   $$('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
+  $$('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
   $$('.drop').forEach(d => { d._paint && d._paint(); d._recent && d._recent(); });
   rerenders.forEach(f => { try { f(); } catch (e) { console.warn(e); } });
 }
@@ -72,7 +76,7 @@ $$('nav button').forEach(b => b.onclick = () => show(b.dataset.t));
 const onShow = {};
 function show(screen) {
   $('#toast').classList.remove('show'); // it spoke of the other screen
-  $$('nav button').forEach(x => x.classList.toggle('active', x.dataset.t === screen));
+  $$('nav button').forEach(x => { x.classList.toggle('active', x.dataset.t === screen); if (x.dataset.t === screen) x.setAttribute('aria-current', 'page'); else x.removeAttribute('aria-current'); });
   $$('.screen').forEach(s => s.classList.toggle('active', s.id === screen));
   $$('#' + screen + ' .map').forEach(el => viewers[el.id] && el.offsetParent && viewers[el.id].ensure());
   if (onShow[screen]) onShow[screen]();
@@ -85,6 +89,7 @@ const current = () => $('.screen.active').id;
 // A short message at the bottom; `action` adds a button, e.g. "Show in folder".
 function toast(msg, err, action) {
   const el = $('#toast');
+  el.setAttribute('aria-live', err ? 'assertive' : 'polite');
   el.innerHTML = icon(err ? 'triangle-alert' : 'circle-check') + `<span>${esc(msg)}</span>`;
   if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = action.run; el.appendChild(b); }
   // Over the map, clear of the panel.
@@ -95,7 +100,13 @@ function toast(msg, err, action) {
   clearTimeout(el._h); el._h = setTimeout(() => el.className = 'toast' + (err ? ' err' : ''), err ? 7000 : action ? 6500 : 4200);
 }
 
-async function api(route, body = {}) {
+// The map's data comes as text inside the answer: large drawings are written and read much faster.
+async function api(route, body) {
+  const j = await request(route, body);
+  if (j && typeof j.geojson === 'string') j.geojson = JSON.parse(j.geojson);
+  return j;
+}
+async function request(route, body = {}) {
   if (TAURI) {
     try { return await invoke('api', {route, body}); } catch (j) {
       const e = new Error(j && j.code && has('err.' + j.code) ? t('err.' + j.code) : (j && j.error) || String(j));
@@ -180,7 +191,7 @@ function dropzone(id, onLoad) {
   el.ondragover = e => { e.preventDefault(); e.stopPropagation(); el.classList.add('over'); };
   el.ondragleave = () => el.classList.remove('over');
   el.ondrop = e => { e.preventDefault(); e.stopPropagation(); el.classList.remove('over'); $('#overlay').classList.remove('show'); use(e.dataTransfer.files[0]); };
-  zones[id] = {use};
+  zones[id] = {use, clear() { chosen = null; delete files[id]; el.classList.remove('full'); el._paint(); el._recent(); }};
 }
 const baseName = p => p.split(/[\\/]/).pop();
 async function save(a) {
@@ -212,12 +223,20 @@ window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth =
 window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('drop', e => {
   e.preventDefault(); dragDepth = 0; $('#overlay').classList.remove('show');
-  routeFile(e.dataTransfer.files[0]);
+  routeFiles([...e.dataTransfer.files]);
 });
+// Several drawings or KMZ files together go to the converter of many files.
+function routeFiles(list) {
+  const many = list.filter(f => BATCH_TYPES.includes(batchType(f))).length;
+  if (many < 2 && !(many && current() === 'batch')) return routeFile(list[0]);
+  show('batch'); batchAdd(list);
+}
 function routeFile(f) {
   if (!f) return;
   const ext = f.name.split('.').pop().toLowerCase();
   const kmz = current() === 'map' ? ['map', 'map-drop'] : current() === 'poles' ? ['poles', 'poles-cables'] : current() === 'project' ? ['project', 'project-drop'] : ['edit', 'edit-drop'];
+  // The screens that take a drawing or a KMZ alike keep it.
+  if (OUTPUTS.includes(current()) && BATCH_TYPES.includes(ext)) return zones[current() + '-file'].use(f);
   const table = current() === 'ppt' ? ['ppt', 'ppt-data'] : ['tools', 'pt-drop'];
   const r = {dwg: ['cad', 'cad-drop'], dxf: ['cad', 'cad-drop'], kmz, kml: kmz, pptx: ['ppt', 'ppt-template'], projetista: current() === 'project' ? ['project', 'project-drop'] : ['poles', 'poles-cables'], csv: table, json: table, txt: table}[ext];
   if (!r) return toast(t('drop.unknown', {ext}), true);
@@ -230,8 +249,8 @@ if (TAURI) {
   listen('tauri://drag-leave', () => $('#overlay').classList.remove('show'));
   listen('tauri://drag-drop', async e => {
     $('#overlay').classList.remove('show');
-    const path = (e.payload.paths || [])[0];
-    if (path) routeFile(await invoke('stat_file', {path}));
+    const list = await Promise.all((e.payload.paths || []).map(path => invoke('stat_file', {path})));
+    routeFiles(list.filter(Boolean));
   });
   // Web links open in the default browser; no web-page context menu.
   document.addEventListener('click', e => {
@@ -395,7 +414,7 @@ class Viewer {
     this.canvas = L.canvas({pane: 'drawing', padding: .2});
     m.createPane('tools').style.zIndex = 450;
     m.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-    L.control.zoom({position: 'topleft', zoomInText: icon('plus'), zoomOutText: icon('minus'), zoomInTitle: '+', zoomOutTitle: '−'}).addTo(m);
+    this.zoomer = L.control.zoom({position: 'topleft', zoomInText: icon('plus'), zoomOutText: icon('minus')}).addTo(m);
     // zoom to data, search, measure
     const Bar = L.Control.extend({onAdd: () => {
       const d = L.DomUtil.create('div', 'leaflet-bar map-tools');
@@ -469,14 +488,18 @@ class Viewer {
   }
   paintSwitch() {
     if (!this.switchEl) return;
-    this.switchEl.innerHTML = Object.keys(BASEMAPS).map(b => `<button data-b="${b}" class="${b === this.baseName ? 'on' : ''}">${esc(t('viewer.' + b))}</button>`).join('');
+    this.switchEl.innerHTML = Object.keys(BASEMAPS).map(b => `<button data-b="${b}" type="button" aria-pressed="${b === this.baseName}" class="${b === this.baseName ? 'on' : ''}">${esc(t('viewer.' + b))}</button>`).join('');
     this.switchEl.querySelectorAll('button').forEach(b => b.onclick = () => {
       setSetting('basemap', b.dataset.b);
     });
-    this.fitBtn.title = t('viewer.fit') + ' (F)';
-    this.findBtn.title = t('viewer.search') + ' (Ctrl+F)';
-    this.rulerBtn.title = t('viewer.measure') + ' (M)';
-    this.searchEl.querySelector('input').placeholder = t('viewer.search_ph');
+    const name = (el, text) => { el.title = text; el.setAttribute('aria-label', text); };
+    name(this.fitBtn, t('viewer.fit') + ' (F)');
+    name(this.findBtn, t('viewer.search') + ' (Ctrl+F)');
+    name(this.rulerBtn, t('viewer.measure') + ' (M)');
+    name(this.zoomer._zoomInButton, t('viewer.zoom_in')); name(this.zoomer._zoomOutButton, t('viewer.zoom_out'));
+    const input = this.searchEl.querySelector('input');
+    input.placeholder = t('viewer.search_ph'); input.setAttribute('aria-label', t('viewer.search'));
+    this.el.setAttribute('role', 'region'); this.el.setAttribute('aria-label', t('viewer.region'));
   }
   showCoords(ll) {
     if (!settings.coords) return;
@@ -603,13 +626,13 @@ class Viewer {
         `<span class="nm">${esc(name)}</span>` +
         `<button type="button" class="only" data-only="${esc(x.name)}">${esc(t('viewer.only'))}</button><span class="ct">${x.count}</span></label>`;
     }).join('');
-    this.legendEl.innerHTML = `<div class="lb-head">${icon('layers')}${esc(t('viewer.layers'))} <span>${g.length}</span></div><div class="lb-in">` +
-      (g.length > 1 ? `<div class="lb-tools">${g.length > 8 ? `<input type="text" class="lb-find" placeholder="${esc(t('viewer.filter'))}" value="${esc(filter)}">` : ''}` +
+    this.legendEl.innerHTML = `<div class="lb-head" role="button" tabindex="0" aria-expanded="${!this.legendEl.classList.contains('collapsed')}">${icon('layers')}${esc(t('viewer.layers'))} <span>${g.length}</span></div><div class="lb-in">` +
+      (g.length > 1 ? `<div class="lb-tools">${g.length > 8 ? `<input type="text" class="lb-find" placeholder="${esc(t('viewer.filter'))}" aria-label="${esc(t('viewer.filter'))}" value="${esc(filter)}">` : ''}` +
         `<button type="button" class="lb-all">${esc(t('viewer.all'))}</button><button type="button" class="lb-none">${esc(t('viewer.none'))}</button></div>` : '') +
       `<div class="lb-body">${rows}</div></div>`;
     const el = this.legendEl, boxes = [...el.querySelectorAll('.lb-body input')], names = boxes.map(b => b.dataset.g);
     el.querySelector('.lb-head').onclick = () => {
-      const c = el.classList.toggle('collapsed'); store.set('layers_collapsed', c);
+      const c = el.classList.toggle('collapsed'); store.set('layers_collapsed', c); el.querySelector('.lb-head').setAttribute('aria-expanded', String(!c));
     };
     const apply = () => { boxes.forEach(b => { b.checked = !this.hidden.has(b.dataset.g); }); this.visibility(names); };
     boxes.forEach(c => c.onchange = () => { c.checked ? this.hidden.delete(c.dataset.g) : this.hidden.add(c.dataset.g); apply(); });
@@ -768,23 +791,40 @@ async function parseCoord(text) {
 
 // Address autocomplete
 function autocomplete(input, list, onPick) {
-  let timer, seq = 0;
+  let timer, seq = 0, cur = -1;
+  const options = () => [...list.children];
+  const mark = i => {
+    cur = i;
+    options().forEach((d, k) => { d.classList.toggle('cur', k === i); d.setAttribute('aria-selected', String(k === i)); });
+    if (i >= 0) { options()[i].scrollIntoView({block: 'nearest'}); input.setAttribute('aria-activedescendant', options()[i].id); } else input.removeAttribute('aria-activedescendant');
+  };
+  const open = on => { list.classList.toggle('show', on); input.setAttribute('aria-expanded', String(on)); mark(-1); };
+  list.setAttribute('role', 'listbox'); input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-controls', list.id); open(false);
+  // Before the screens' own Enter, which searches for what was typed.
+  input.addEventListener('keydown', e => {
+    if (!list.classList.contains('show')) return;
+    const n = options().length, d = {ArrowDown: 1, ArrowUp: -1}[e.key];
+    if (d) { e.preventDefault(); mark(cur < 0 ? (d > 0 ? 0 : n - 1) : (cur + d + n) % n); }
+    else if (e.key === 'Escape') { e.stopPropagation(); open(false); }
+    else if (e.key === 'Enter') { if (cur >= 0) { e.stopImmediatePropagation(); options()[cur].onmousedown(); } else open(false); }
+  });
   input.addEventListener('input', () => {
     clearTimeout(timer);
     const q = input.value.trim();
-    if (q.length < 4 || looksLikeCoord(q)) { list.classList.remove('show'); return; }
+    if (q.length < 4 || looksLikeCoord(q)) { open(false); return; }
     timer = setTimeout(async () => {
       const my = ++seq;
       try {
         const j = await api('geocode/suggest', {q});
         if (my !== seq) return;
-        list.innerHTML = j.places.map((p, i) => `<div data-i="${i}">${esc(p.label)}</div>`).join('');
-        list.classList.toggle('show', j.places.length > 0);
-        list.querySelectorAll('div').forEach(d => d.onmousedown = () => { const p = j.places[d.dataset.i]; input.value = p.label; list.classList.remove('show'); onPick(p); });
-      } catch (e) { list.classList.remove('show'); }
+        list.innerHTML = j.places.map((p, i) => `<div role="option" id="${list.id}-${i}" data-i="${i}">${esc(p.label)}</div>`).join('');
+        open(j.places.length > 0);
+        list.querySelectorAll('div').forEach(d => d.onmousedown = () => { const p = j.places[d.dataset.i]; input.value = p.label; open(false); onPick(p); });
+      } catch (e) { open(false); }
     }, 450);
   });
-  input.addEventListener('blur', () => setTimeout(() => list.classList.remove('show'), 150));
+  input.addEventListener('blur', () => setTimeout(() => open(false), 150));
 }
 
 // ================================================================== CAD → KMZ
@@ -805,7 +845,7 @@ async function paintVersion() {
 dropzone('cad-drop', async a => {
   cad.file = a; cad.T0 = null; cad.res = null; cad.applied = false; resetAdjust(false); exitAdjust(); paintCarimbo();
   $('#cad-skipfar').checked = false; $('#cad-far').style.display = 'none';
-  $('#cad-res').classList.remove('show'); $('#cad-actions').style.display = 'none'; $('#cad-ask').style.display = 'none';
+  $('#cad-res').classList.remove('show'); $('#cad-res2').classList.remove('show'); $('#cad-actions').style.display = 'none'; $('#cad-ask').style.display = 'none';
   status($('#cad-status'), 'busy', esc(t('cad.reading')));
   try {
     const j = await api('cad/layers', {file: a});
@@ -820,10 +860,10 @@ dropzone('cad-drop', async a => {
 });
 function paintLayers() {
   $('#cad-layers-box').style.display = cad.layers.length ? '' : 'none';
-  $('#cad-layers').innerHTML = cad.layers.map(([c, n]) => `<span class="chip ${cad.selected.has(c) ? 'on' : ''}" data-c="${esc(c)}">${esc(c)} <span class="muted">${n}</span></span>`).join('');
+  $('#cad-layers').innerHTML = cad.layers.map(([c, n]) => `<button type="button" class="chip ${cad.selected.has(c) ? 'on' : ''}" aria-pressed="${cad.selected.has(c)}" data-c="${esc(c)}">${esc(c)} <span class="muted">${n}</span></button>`).join('');
   $$('#cad-layers .chip').forEach(ch => ch.onclick = () => {
     cad.selected.has(ch.dataset.c) ? cad.selected.delete(ch.dataset.c) : cad.selected.add(ch.dataset.c);
-    ch.classList.toggle('on');
+    ch.setAttribute('aria-pressed', String(ch.classList.toggle('on')));
   });
 }
 function cadBody(extra = {}) {
@@ -904,6 +944,7 @@ function showCadResult(j, fresh) {
   cadView.show(j.geojson, j.groups, {fit: fresh});
   $('#cad-actions').style.display = '';
   paintCarimbo(); paintFar();
+  $('#cad-res2').classList.remove('show');
   offerDownload('#cad-res', j.file, false);
 }
 // Objects lost far from the drawing: offer to leave them out of the KMZ.
@@ -1218,7 +1259,7 @@ function paintGroups() {
     return `<div class="group ${e.hidden ? 'hidden-g' : ''}">
       <div class="group-top">
         <input type="color" value="${e.color || g.color}" data-i="${i}" data-k="color" title="${esc(t('edit.color'))}">
-        <input type="text" value="${esc(e.rename ?? g.name)}" data-i="${i}" data-k="rename">
+        <input type="text" value="${esc(e.rename ?? g.name)}" data-i="${i}" data-k="rename" aria-label="${esc(t('edit.folder_name'))}">
         <label class="check" style="margin:0;flex:0 0 auto" title="${esc(t('edit.visible'))}"><input type="checkbox" data-i="${i}" data-k="visible" ${e.hidden ? '' : 'checked'}></label>
       </div>
       <div class="muted" style="margin-top:4px">${Object.entries(g.kinds).map(([k, n]) => `${n} ${t(`kind.${k}${n === 1 ? '_1' : ''}`)}`).join(', ')}</div>
@@ -1230,6 +1271,7 @@ function paintGroups() {
         <div class="full"><label class="check" style="margin:0"><input type="checkbox" data-i="${i}" data-k="show_labels" ${e.show_labels === false ? '' : (e.show_labels ? 'checked' : '')}> ${esc(t('edit.show_labels'))}</label></div>
       </div></div>`;
   }).join('');
+  nameFields($('#edit-groups'));
   $$('#edit-groups [data-k]').forEach(el => el.oninput = el.onchange = () => {
     const g = ed.info.groups[el.dataset.i], e = ed.edits[g.name] = ed.edits[g.name] || {}, k = el.dataset.k;
     if (k === 'visible') { e.hidden = !el.checked; el.closest('.group').classList.toggle('hidden-g', e.hidden); }
@@ -1244,8 +1286,8 @@ function paintFieldChips() {
   if (!ed.info) return;
   const fields = Object.keys(ed.info.fields).filter(f => !f.startsWith('_'));
   ed.drop = ed.drop || new Set();
-  $('#edit-fields').innerHTML = fields.length ? fields.map(f => `<span class="chip ${ed.drop.has(f) ? 'bad' : ''}" data-f="${esc(f)}">${esc(f)}</span>`).join('') : `<span class="muted">${esc(t('edit.no_fields'))}</span>`;
-  $$('#edit-fields .chip').forEach(c => c.onclick = () => { ed.drop.has(c.dataset.f) ? ed.drop.delete(c.dataset.f) : ed.drop.add(c.dataset.f); c.classList.toggle('bad'); });
+  $('#edit-fields').innerHTML = fields.length ? fields.map(f => `<button type="button" class="chip ${ed.drop.has(f) ? 'bad' : ''}" aria-pressed="${ed.drop.has(f)}" data-f="${esc(f)}">${esc(f)}</button>`).join('') : `<span class="muted">${esc(t('edit.no_fields'))}</span>`;
+  $$('#edit-fields .chip').forEach(c => c.onclick = () => { ed.drop.has(c.dataset.f) ? ed.drop.delete(c.dataset.f) : ed.drop.add(c.dataset.f); c.setAttribute('aria-pressed', String(c.classList.toggle('bad'))); });
 }
 function edLive(group) {
   edView.override = g => ed.edits[g];
@@ -1431,7 +1473,7 @@ rerenders.push(() => { if (rules.length) paintRules(); });
 let placeholders = [], columns = [];
 function checkPlaceholders() {
   if (!placeholders.length) return;
-  const cols = new Set([...columns.map(c => c.toLowerCase()), '_n', 'total_items', 'total_itens']);
+  const cols = new Set([...columns.map(c => c.toLowerCase()), '_n', '_company', '_responsible', '_contact', 'total_items', 'total_itens']);
   $('#ppt-ph').innerHTML = `<p class="muted" style="margin-top:10px">${esc(t(columns.length ? 'ppt.ph_check' : 'ppt.ph'))}</p><div class="chips">` +
     placeholders.map(m => `<span class="chip ${columns.length && !cols.has(m.toLowerCase()) ? 'bad' : 'on'}">{{${esc(m)}}}</span>`).join('') + '</div>';
 }
@@ -1539,7 +1581,7 @@ function setSetting(k, v) {
   settings[k] = v;
   store.set('settings', settings);
   if (k === 'lang') { LANG = v === 'system' ? sysLang() : v; applyI18n(); }
-  if (['theme', 'density', 'labels', 'coords', 'glass'].includes(k)) applyLook();
+  if (['theme', 'density', 'labels', 'coords', 'glass', 'large'].includes(k)) applyLook();
   if (k === 'basemap') Object.values(viewers).forEach(w => w.map && w.setBase(v));
   if (['datum', 'online', 'texts', 'step'].includes(k)) applyDrawingDefaults();
   paintSettings();
@@ -1580,13 +1622,15 @@ $('#set-clear').onclick = async () => {
 $('#set-reset').onclick = async () => {
   if (!confirm(t('set.reset_confirm'))) return;
   await poleForget(); await routeForget();
-  ['settings', 'recent', 'files', 'prices', 'layers_collapsed'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
+  ['settings', 'recent', 'files', 'prices', 'layers_collapsed', 'sheet'].forEach(k => { try { localStorage.removeItem('projetista.' + k); } catch (e) { /* private mode */ } });
   location.reload();
 };
 const settingsOpen = () => document.documentElement.classList.contains('settings-open');
 function openSettings(open) {
   document.documentElement.classList.toggle('settings-open', open);
   $('#settings').setAttribute('aria-hidden', String(!open));
+  // The keyboard stays in the drawer while it is open.
+  $$('main, .rail').forEach(el => { el.inert = open; });
   if (open) { paintSettings(); setTimeout(() => $('#settings-close').focus(), 60); } else $('#settings-btn').focus();
 }
 $('#settings-btn').onclick = () => openSettings(!settingsOpen());
@@ -1599,13 +1643,50 @@ rerenders.push(paintSettings);
 
 // Hide or show the floating panel to see the whole map.
 $$('.panel-toggle').forEach(b => b.onclick = () => {
-  b.parentElement.classList.toggle('collapsed');
+  b.setAttribute('aria-expanded', String(!b.parentElement.classList.toggle('collapsed')));
   setTimeout(() => Object.values(viewers).forEach(v => v.map && v.map.invalidateSize()), 320);
 });
 
 // ------------------------------------------------------------------ keyboard
-const OPENS = {cad: 'cad-drop', edit: 'edit-drop', map: 'map-drop', poles: 'poles-cables', project: 'project-drop', ppt: 'ppt-template'};
-const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go', poles: '#poles-save', project: '#project-save'};
+// Everything that looks like a button works like one: Enter and Space press it.
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role=button]:not(button):not(a)')) { e.preventDefault(); e.target.click(); }
+});
+// In a row of tabs or of choices the arrows go from one to the next, as in any program.
+document.addEventListener('keydown', e => {
+  const group = e.target.closest && e.target.closest('[role=tablist], [role=radiogroup], [role=toolbar]');
+  const to = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, Home: 'first', End: 'last'}[e.key];
+  if (!group || !to || e.target.tagName !== 'BUTTON') return;
+  const all = [...group.querySelectorAll('button')].filter(b => !b.disabled && b.offsetParent), i = all.indexOf(e.target);
+  const next = to === 'first' ? all[0] : to === 'last' ? all[all.length - 1] : all[(i + to + all.length) % all.length];
+  e.preventDefault(); e.stopPropagation(); next.focus();
+  if (group.getAttribute('role') !== 'toolbar') next.click();
+}, true);
+// Ties each caption to its field, for screen readers and so that a click on it goes there.
+function nameFields(root) {
+  root.querySelectorAll('label:not([for])').forEach(label => {
+    if (label.querySelector('input, select, textarea')) return;
+    const next = label.nextElementSibling;
+    const field = next && (next.matches('input, select, textarea') ? next : next.querySelector('input:not([hidden]), select, textarea'));
+    if (!field) return;
+    field.id = field.id || 'f' + ++nameFields.n; label.htmlFor = field.id;
+  });
+  root.querySelectorAll('.set-row').forEach(row => {
+    const text = row.querySelector('.lbl span'), field = row.querySelector('select, input, [role=radiogroup]');
+    if (!text || !field) return;
+    text.id = text.id || 'f' + ++nameFields.n; field.setAttribute('aria-labelledby', text.id);
+  });
+}
+nameFields.n = 0;
+nameFields(document);
+$$('[role=tablist] [role=tab]').forEach(tab => {
+  const panel = document.getElementById(tab.parentElement.id.replace('tabs', 'tab-') + tab.dataset.tab);
+  if (!panel) return;
+  tab.id = tab.id || panel.id + '-t'; tab.setAttribute('aria-controls', panel.id);
+  panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', tab.id);
+});
+const OPENS = {dxf: 'dxf-file', sheet: 'sheet-file', batch: 'batch-drop', company: 'company-import', cad: 'cad-drop', edit: 'edit-drop', map: 'map-drop', poles: 'poles-cables', project: 'project-drop', ppt: 'ppt-template'};
+const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go', poles: '#poles-save', project: '#project-save', dxf: '#dxf-go', sheet: '#sheet-go', batch: '#batch-go', company: '#company-save'};
 $$('[data-open]').forEach(b => b.onclick = () => document.getElementById(b.dataset.open).click());
 document.addEventListener('keydown', e => {
   if (settingsOpen() || e.altKey) return;
@@ -1622,7 +1703,7 @@ document.addEventListener('keydown', e => {
     };
     else if (key === 'f' && view) run = () => view.openSearch(true);
     else if (key === 'z' && screen === 'cad' && cad.adjusting && !typing) run = undoAdjust;
-    else if (/^[1-7]$/.test(key)) run = () => show($$('nav button')[key - 1].dataset.t);
+    else if (/^[1-9]$/.test(key)) run = () => show($$('nav button')[key - 1].dataset.t);
   } else if (view && key === 'escape') {
     if (view.measuring) run = () => view.measure(false);
     else if (screen === 'cad' && cad.matching) run = () => { cad.matching = cad.pending = null; paintMatch(); };
