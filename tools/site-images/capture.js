@@ -49,12 +49,6 @@ async function capture(browser, lang) {
   await page.waitForTimeout(6000); // the cheapest one is worked out last
   await shot('project');
 
-  await page.click('nav [data-t=homes]'); await page.fill('#homes-town', 'itauna');
-  await page.waitForSelector('#homes-towns.show'); await page.keyboard.press('Enter');
-  await page.waitForFunction(() => homes.tally && document.querySelectorAll('.homes-row').length > 9);
-  await page.click('.homes-row button >> nth=0'); await page.waitForFunction(() => homes.pick.kind === 'some' && homes.tally.homes < 9999);
-  await shot('homes');
-
   // The network as the Poles section exports it, for the sheet and the batch.
   const edit = page.locator('#project-list button', {hasText: words.edit}).first();
   if (!await edit.isVisible()) await page.locator('.route-main').nth(1).click();
@@ -72,6 +66,12 @@ async function capture(browser, lang) {
   await page.click('nav [data-t=batch]');
   await open('#batch-drop', [kmz, ...['network_utm.dxf', 'network.kmz'].map(f => path.join(root, 'examples', f))]);
   await page.waitForFunction(() => !!batchView.data); await shot('batch');
+
+  await page.click('nav [data-t=homes]'); await page.fill('#homes-town', 'itauna');
+  await page.waitForSelector('#homes-towns.show'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => homes.tally && document.querySelectorAll('.homes-row').length > 9);
+  await page.click('.homes-row button >> nth=0'); await page.waitForFunction(() => homes.pick.kind === 'some' && homes.tally.homes < 9999);
+  await shot('homes');
   await page.close();
 }
 
