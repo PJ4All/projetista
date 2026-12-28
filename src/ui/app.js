@@ -89,8 +89,6 @@ const current = () => $('.screen.active').id;
 // A short message at the bottom; `action` adds a button, e.g. "Show in folder".
 function toast(msg, err, action) {
   const el = $('#toast');
-  // An open dialog covers everything outside it.
-  ($('dialog[open]') || document.body).appendChild(el);
   el.setAttribute('aria-live', err ? 'assertive' : 'polite');
   el.innerHTML = icon(err ? 'triangle-alert' : 'circle-check') + `<span>${esc(msg)}</span>`;
   if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = action.run; el.appendChild(b); }
@@ -193,7 +191,7 @@ function dropzone(id, onLoad) {
   el.ondragover = e => { e.preventDefault(); e.stopPropagation(); el.classList.add('over'); };
   el.ondragleave = () => el.classList.remove('over');
   el.ondrop = e => { e.preventDefault(); e.stopPropagation(); el.classList.remove('over'); $('#overlay').classList.remove('show'); use(e.dataTransfer.files[0]); };
-  zones[id] = {use};
+  zones[id] = {use, clear() { chosen = null; delete files[id]; el.classList.remove('full'); el._paint(); el._recent(); }};
 }
 const baseName = p => p.split(/[\\/]/).pop();
 async function save(a) {
@@ -229,14 +227,16 @@ window.addEventListener('drop', e => {
 });
 // Several drawings or KMZ files together go to the converter of many files.
 function routeFiles(list) {
-  if (list.filter(f => BATCH_TYPES.includes(batchType(f))).length < 2) return routeFile(list[0]);
-  show('tools'); batchAdd(list);
-  $('#batch-drop').scrollIntoView({block: 'center'});
+  const many = list.filter(f => BATCH_TYPES.includes(batchType(f))).length;
+  if (many < 2 && !(many && current() === 'batch')) return routeFile(list[0]);
+  show('batch'); batchAdd(list);
 }
 function routeFile(f) {
   if (!f) return;
   const ext = f.name.split('.').pop().toLowerCase();
   const kmz = current() === 'map' ? ['map', 'map-drop'] : current() === 'poles' ? ['poles', 'poles-cables'] : current() === 'project' ? ['project', 'project-drop'] : ['edit', 'edit-drop'];
+  // The screens that take a drawing or a KMZ alike keep it.
+  if (OUTPUTS.includes(current()) && BATCH_TYPES.includes(ext)) return zones[current() + '-file'].use(f);
   const table = current() === 'ppt' ? ['ppt', 'ppt-data'] : ['tools', 'pt-drop'];
   const r = {dwg: ['cad', 'cad-drop'], dxf: ['cad', 'cad-drop'], kmz, kml: kmz, pptx: ['ppt', 'ppt-template'], projetista: current() === 'project' ? ['project', 'project-drop'] : ['poles', 'poles-cables'], csv: table, json: table, txt: table}[ext];
   if (!r) return toast(t('drop.unknown', {ext}), true);
@@ -1685,11 +1685,11 @@ $$('[role=tablist] [role=tab]').forEach(tab => {
   tab.id = tab.id || panel.id + '-t'; tab.setAttribute('aria-controls', panel.id);
   panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', tab.id);
 });
-const OPENS = {tools: 'batch-drop', cad: 'cad-drop', edit: 'edit-drop', map: 'map-drop', poles: 'poles-cables', project: 'project-drop', ppt: 'ppt-template'};
-const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go', poles: '#poles-save', project: '#project-save'};
+const OPENS = {dxf: 'dxf-file', sheet: 'sheet-file', batch: 'batch-drop', company: 'company-import', cad: 'cad-drop', edit: 'edit-drop', map: 'map-drop', poles: 'poles-cables', project: 'project-drop', ppt: 'ppt-template'};
+const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go', poles: '#poles-save', project: '#project-save', dxf: '#dxf-go', sheet: '#sheet-go', batch: '#batch-go', company: '#company-save'};
 $$('[data-open]').forEach(b => b.onclick = () => document.getElementById(b.dataset.open).click());
 document.addEventListener('keydown', e => {
-  if (settingsOpen() || $('dialog[open]') || e.altKey) return;
+  if (settingsOpen() || e.altKey) return;
   const screen = current(), view = Object.values(viewers).find(v => v.map && v.el.closest('.screen').id === screen && v.el.offsetParent);
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) && !/^(checkbox|radio|range|color)$/.test(document.activeElement.type);
   const key = e.key.toLowerCase();
@@ -1703,7 +1703,7 @@ document.addEventListener('keydown', e => {
     };
     else if (key === 'f' && view) run = () => view.openSearch(true);
     else if (key === 'z' && screen === 'cad' && cad.adjusting && !typing) run = undoAdjust;
-    else if (/^[1-7]$/.test(key)) run = () => show($$('nav button')[key - 1].dataset.t);
+    else if (/^[1-9]$/.test(key)) run = () => show($$('nav button')[key - 1].dataset.t);
   } else if (view && key === 'escape') {
     if (view.measuring) run = () => view.measure(false);
     else if (screen === 'cad' && cad.matching) run = () => { cad.matching = cad.pending = null; paintMatch(); };

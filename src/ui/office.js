@@ -52,8 +52,8 @@ function companyChanged() {
   sendCompany(); applyBrand(); paintStandardButton();
 }
 
-const companyBox = $('#company');
-let draft = null;
+// What is on the company's screen; it becomes `company` when saved.
+let draft = companyFrom(company);
 function paintCompany() {
   ['name', 'responsible', 'contact'].forEach(k => { $('#company-' + k).value = draft[k]; });
   $('#company-color').value = draft.color || '#cb420d';
@@ -110,15 +110,7 @@ async function readLogo(file) {
   } catch (e) { toast(t('company.bad_logo'), true); } finally { URL.revokeObjectURL(url); }
 }
 $('#company-logo-pick').onclick = () => pickFile('image/png,image/jpeg,image/webp,image/svg+xml', readLogo);
-function openCompany() {
-  draft = companyFrom(company);
-  paintCompany(); companyBox.showModal(); $('#company-name').focus();
-}
-$('#company-open').onclick = () => { openSettings(false); openCompany(); };
-$('#company-form').onsubmit = () => { company = draft; companyChanged(); toast(t('company.saved')); };
-$$('dialog [data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
-// A click outside closes it, as in the settings.
-$$('dialog').forEach(d => d.addEventListener('mousedown', e => { if (e.target === d) d.close(); }));
+$('#company-form').onsubmit = e => { e.preventDefault(); company = companyFrom(draft); companyChanged(); toast(t('company.saved')); };
 // One file with everything, prices included: the office makes it once and hands it to everyone.
 $('#company-export').onclick = () => {
   const all = {app: 'projetista', kind: 'company', ...companyFrom(draft), prices: priceFile()};
@@ -129,7 +121,7 @@ $('#company-import').onclick = () => pickFile('.json,application/json', async fi
   try {
     const all = JSON.parse(await file.text());
     if (all.kind !== 'company') throw new Error();
-    draft = company = companyFrom(all);
+    company = companyFrom(all); draft = companyFrom(all);
     companyChanged(); paintCompany();
     if (all.prices) { priceOpen(all.prices); priceChanged(); }
     toast(t('company.loaded'));
@@ -154,36 +146,73 @@ const onScreen = screen => {
   if (!ed.file) throw new Error(t('err.NO_FILE'));
   return {file: ed.file, edits: {...editsBody(), legend: null}};
 };
-$$('[data-dxf]').forEach(b => b.onclick = () => busy(b, async () => {
-  const j = await api('dxf', {...onScreen(b.dataset.dxf), options: {datum: settings.datum || 'sirgas2000'}}), w = j.written;
-  offerDownload(b.dataset.dxf === 'cad' ? '#cad-res2' : '#edit-res', j.file);
-  if (!TAURI) toast(t('dxf.done', {n: w.objects, zone: w.zone + (w.south ? 'S' : 'N'), datum: DATUM_NAMES[w.datum] || w.datum}));
-}));
+// The DXF and the PDF sheet have their own screens. Each takes a file, or what is open in the
+// editor or in CAD, with the changes made there.
+const OUTPUTS = ['dxf', 'sheet'], source = {dxf: null, sheet: null};
+const openIn = screen => screen === 'cad' ? cad.res && cad.file : ed.file;
+const guess = () => ({online: settings.online, skip_texts: !settings.texts, skip_far: true, recent: recent(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone});
+function paintSource(kind) {
+  const from = source[kind], el = $(`#${kind}-from`);
+  el.innerHTML = from && from.screen ? icon(from.screen === 'cad' ? 'drafting-compass' : 'map') + ' ' + esc(t('output.from_' + from.screen, {name: openIn(from.screen).name})) : '';
+}
+function setSource(kind, from) {
+  source[kind] = from.screen ? {...from, was: openIn(from.screen)} : from;
+  if (from.screen) zones[kind + '-file'].clear();
+  $(`#${kind}-res`).classList.remove('show'); status($(`#${kind}-status`), '', '');
+  if (kind === 'sheet') $('#sheet-title').value = from.screen === 'edit' && $('#edit-name').value || (from.file || openIn(from.screen)).name.replace(/\.[^.]+$/, '');
+  paintSource(kind);
+}
+const sourceBody = kind => {
+  const from = source[kind];
+  if (!from) throw new Error(t('err.NO_FILE'));
+  return from.screen ? onScreen(from.screen) : {file: from.file, ...guess()};
+};
+OUTPUTS.forEach(kind => {
+  dropzone(kind + '-file', file => setSource(kind, {file}));
+  $$(`[data-${kind}]`).forEach(b => b.onclick = () => { setSource(kind, {screen: b.dataset[kind]}); show(kind); });
+  onShow[kind] = () => {
+    const from = source[kind], open = ['edit', 'cad'].find(openIn);
+    // Another file may have been opened there since.
+    if (from && from.screen && openIn(from.screen) !== from.was) source[kind] = null;
+    if (!source[kind] && open) setSource(kind, {screen: open});
+    paintSource(kind);
+    if (kind === 'sheet') $('#sheet-note').hidden = !!company.name;
+  };
+});
+// Runs what a screen makes. A drawing nobody can place is offered to the CAD screen, where it can be.
+const makeOutput = (kind, run) => e => busy(e.currentTarget, async () => {
+  const at = $(`#${kind}-status`);
+  try { status(at, '', ''); await run(at); } catch (err) {
+    if (err.code !== 'NOT_LOCATED' || !source[kind].file) throw err;
+    const {file} = source[kind];
+    status(at, 'warn', esc(err.message) + ` <button type="button" class="link">${esc(t('batch.open_cad'))}</button>`);
+    at.querySelector('button').onclick = () => { show('cad'); zones['cad-drop'].use(file.path ? file : new File([Uint8Array.from(atob(file.b64), c => c.charCodeAt(0))], file.name)); };
+  }
+});
+$('#dxf-datum').value = settings.datum || 'sirgas2000';
+$('#dxf-go').onclick = makeOutput('dxf', async at => {
+  const options = {datum: $('#dxf-datum').value, zone: Number($('#dxf-zone').value) || null, text_m: Number($('#dxf-text').value) || 1.5, labels: $('#dxf-labels').checked};
+  const j = await api('dxf', {...sourceBody('dxf'), options}), w = j.written;
+  status(at, 'ok', esc(t('dxf.done', {n: w.objects, zone: w.zone + (w.south ? 'S' : 'N'), datum: DATUM_NAMES[w.datum] || w.datum})));
+  offerDownload('#dxf-res', j.file);
+});
 
-const sheetBox = $('#sheet');
-let sheetOf = 'edit';
-$$('[data-sheet]').forEach(b => b.onclick = () => {
-  sheetOf = b.dataset.sheet;
-  const file = sheetOf === 'cad' ? cad.file : ed.file;
-  const last = store.get('sheet', {}), now = new Date();
+(() => {
+  const last = store.get('sheet', {});
   ['paper', 'scale', 'client'].forEach(k => { if (last[k] !== undefined) $('#sheet-' + k).value = last[k]; });
   $('#sheet-portrait').value = last.portrait ? '1' : '';
   ['grid', 'labels'].forEach(k => { $('#sheet-' + k).checked = last[k] !== false; });
-  $('#sheet-title').value = sheetOf === 'edit' && $('#edit-name').value || file && file.name.replace(/\.[^.]+$/, '') || '';
-  $('#sheet-date').value = now.toLocaleDateString(LANG === 'pt' ? 'pt-BR' : 'en');
-  $('#sheet-note').hidden = !!company.name;
-  $('#sheet-res').classList.remove('show'); status($('#sheet-status'), '', '');
-  sheetBox.showModal(); $('#sheet-title').focus();
-});
-$('#sheet-company').onclick = () => { sheetBox.close(); openCompany(); };
+  $('#sheet-date').value = new Date().toLocaleDateString(LANG === 'pt' ? 'pt-BR' : 'en');
+})();
+$('#sheet-company').onclick = () => { show('company'); $('#company-name').focus(); };
 $('#sheet-form').onsubmit = e => { e.preventDefault(); $('#sheet-go').click(); };
-$('#sheet-go').onclick = e => busy(e.currentTarget, async () => {
+$('#sheet-go').onclick = makeOutput('sheet', async at => {
   const v = id => $('#sheet-' + id).value.trim();
   const keep = {paper: v('paper'), portrait: !!v('portrait'), scale: v('scale'), client: v('client'), grid: $('#sheet-grid').checked, labels: $('#sheet-labels').checked};
   store.set('sheet', keep);
   const options = {...keep, scale: Number(v('scale')) || null, datum: settings.datum || 'sirgas2000', title: v('title'), number: v('number'), revision: v('revision'), date: v('date'), pt: LANG === 'pt'};
-  const j = await api('sheet/pdf', {...onScreen(sheetOf), options}), scale = '1:' + j.made.scale.toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en');
-  status($('#sheet-status'), j.made.fits ? 'ok' : 'warn', esc(t(j.made.fits ? 'sheet.done' : 'sheet.cut', {scale})));
+  const j = await api('sheet/pdf', {...sourceBody('sheet'), options}), scale = '1:' + j.made.scale.toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en');
+  status(at, j.made.fits ? 'ok' : 'warn', esc(t(j.made.fits ? 'sheet.done' : 'sheet.cut', {scale})));
   offerDownload('#sheet-res', j.file);
 });
 
@@ -237,7 +266,7 @@ $('#batch-go').onclick = async () => {
       try {
         const file = x.file.path ? {name: x.file.name, path: x.file.path} : await readFile(x.file);
         x.res = await api('batch/add', {file, zone: $('#batch-zone').value || null, datum: $('#batch-datum').value || null,
-          online: settings.online, skip_texts: !settings.texts, skip_far: true, recent: recent(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          ...guess(),
           options: {datum: $('#batch-datum').value || 'sirgas2000', zone: Number($('#batch-zone').value) || null}});
         x.state = 'ok'; good++;
       } catch (e) { x.state = 'err'; x.error = e.message; x.code = e.code; }
@@ -265,6 +294,7 @@ $('#batch-clear').onclick = () => { batch.files = []; $('#batch-res').classList.
   el.ondrop = e => { e.preventDefault(); e.stopPropagation(); el.classList.remove('over'); dragDepth = 0; $('#overlay').classList.remove('show'); batchAdd(e.dataTransfer.files); };
 })();
 
-rerenders.push(paintBatch, paintStandardButton);
+rerenders.push(paintBatch, paintStandardButton, paintCompany, () => OUTPUTS.forEach(paintSource));
+paintCompany();
 applyBrand();
 sendCompany();

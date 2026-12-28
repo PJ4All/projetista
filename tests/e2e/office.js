@@ -47,12 +47,23 @@ function check(cond, msg) {
   await page.goto(url, {waitUntil: 'domcontentloaded'});
   await page.waitForTimeout(500);
 
-  // ---- the company
+  // ---- every tool has its own place in the menu
+  const menu = await page.$$eval('nav [data-t]', b => b.map(x => x.dataset.t));
+  check(['dxf', 'sheet', 'batch', 'company'].every(x => menu.includes(x)), 'DXF, sheet, batch and company are sections of the menu');
+  for (const [w, h] of [[1440, 900], [1000, 680]]) {
+    await page.setViewportSize({width: w, height: h});
+    const fits = await page.evaluate(() => { const nav = document.querySelector('nav'), r = [...nav.children].at(-1).getBoundingClientRect(); return nav.scrollHeight <= nav.clientHeight + 1 && r.bottom <= document.querySelector('.rail-bottom').getBoundingClientRect().top; });
+    check(fits, `the whole menu shows at ${w}×${h}`);
+  }
+  await page.setViewportSize({width: 1440, height: 900});
   await page.click('#settings-btn');
   await page.waitForTimeout(350);
   check(await page.evaluate(() => document.querySelector('main').inert), 'the keyboard stays in the settings while they are open');
   await audit('the settings', '#settings');
-  await page.click('#company-open');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+
+  // ---- the company
+  await page.click('nav [data-t=company]');
   await page.fill('#company-name', 'Redes do Vale (exemplo)');
   await page.fill('#company-responsible', 'Responsável de exemplo');
   await pick(() => page.click('#company-logo-pick'), {name: 'logo.png', mimeType: 'image/png', buffer: LOGO});
@@ -81,12 +92,16 @@ function check(cond, msg) {
   check((await page.$$eval('#edit-groups [data-k=rename]', e => e.map(x => x.value))).includes('Postes existentes'), 'the layer standard renames the folders in the editor');
   await audit('the editor');
   await shot('editor');
-  const dxf = await saved(() => page.click('[data-dxf=edit]'));
+  await page.click('[data-dxf=edit]');
+  check(/network\.kmz/.test(await page.textContent('#dxf-from')), 'the editor hands its file to the DXF section');
+  await audit('the DXF section'); await shot('dxf');
+  const dxf = await saved(() => page.click('#dxf-go'));
   check(/_UTM\d+[NS]\.dxf$/.test(dxf.name) && /POSTES_EXISTENTES/.test(dxf.data) && /EOF\s*$/.test(dxf.data), 'KMZ to DXF, with the changes made: ' + dxf.name);
-  await page.click('[data-sheet=edit]');
+  await page.click('nav [data-t=sheet]');
+  check(/network\.kmz/.test(await page.textContent('#sheet-from')), 'the sheet section starts with what is open');
   await page.fill('#sheet-client', 'Cliente de exemplo');
   await page.fill('#sheet-number', '01/01');
-  await audit('the sheet form', '#sheet');
+  await audit('the sheet section');
   const pdf = await saved(() => page.click('#sheet-go'));
   check(pdf.data.subarray(0, 5).toString() === '%PDF-' && pdf.data.includes('DCTDecode'), 'PDF sheet, with the logo: ' + pdf.name);
   check(/Prancha gerada em 1:/.test(await page.textContent('#sheet-status')), 'and it says the scale');
@@ -94,11 +109,15 @@ function check(cond, msg) {
   await page.selectOption('#sheet-scale', '100');
   await saved(() => page.click('#sheet-go'));
   check(/fica de fora/.test(await page.textContent('#sheet-status')), 'a scale too large for the paper is pointed out');
-  await page.keyboard.press('Escape');
-  check(!await page.$('dialog[open]'), 'Esc closes the form');
+  // A file of its own, with no other screen: a drawing in UTM is located by itself.
+  await pick(() => page.click('#sheet-file'), path.join(EX, 'network_utm.dxf'));
+  await page.selectOption('#sheet-scale', '');
+  await page.waitForFunction(() => document.querySelector('#sheet-title').value === 'network_utm');
+  const alone = await saved(() => page.click('#sheet-go'));
+  check(alone.name === 'network_utm.pdf', 'a DXF becomes a sheet straight away: ' + alone.name);
 
   // ---- many files
-  await page.click('nav [data-t=tools]');
+  await page.click('nav [data-t=batch]');
   const broken = path.join(os.tmpdir(), `projetista-broken-${process.pid}.dwg`);
   fs.writeFileSync(broken, 'not a drawing');
   await pick(() => page.click('#batch-drop'), [path.join(EX, 'network_local.dxf'), path.join(EX, 'network.kmz'), broken]);
@@ -107,7 +126,7 @@ function check(cond, msg) {
   await page.waitForSelector('#batch-res.show', {timeout: 30000});
   fs.unlinkSync(broken);
   check((await page.$$eval('#batch-list li', e => e.map(x => x.className))).join() === 'ok,ok,err', 'the good ones are converted, the broken one says why');
-  await audit('the tools');
+  await audit('the batch section');
   await shot('batch');
   const zip = await saved(() => page.click('#batch-res button'));
   check(zip.data.includes('network_local.kmz') && zip.data.includes('network.dxf'), 'everything in one zip');
@@ -128,7 +147,9 @@ function check(cond, msg) {
   await chip.focus(); await page.keyboard.press('Space');
   check(await chip.getAttribute('aria-pressed') === 'false', 'Space turns a layer off, and it is announced');
   await audit('the CAD screen');
-  const cadDxf = await saved(() => page.click('[data-dxf=cad]'));
+  await page.click('[data-dxf=cad]');
+  const cadDxf = await saved(() => page.click('#dxf-go'));
+  await page.click('nav [data-t=cad]');
   check(/^network_local_UTM/.test(cadDxf.name), 'a drawing in local coordinates becomes a DXF in UTM: ' + cadDxf.name);
   await page.click('#settings-btn'); await page.waitForTimeout(300);
   await page.focus('#set-theme .on'); await page.keyboard.press('Home'); await page.keyboard.press('ArrowRight');
@@ -138,19 +159,19 @@ function check(cond, msg) {
   check(await page.evaluate(() => document.activeElement.id === 'settings-btn' && !document.querySelector('main').inert), 'closing the settings gives the keyboard back');
   await audit('the CAD screen, dark and with larger text');
   await shot('dark-large');
-  for (const screen of ['edit', 'map', 'poles', 'project', 'tools', 'ppt']) { await page.click(`nav [data-t=${screen}]`); await audit(`"${screen}", dark`); }
+  for (const screen of ['edit', 'map', 'poles', 'project', 'dxf', 'sheet', 'batch', 'ppt', 'tools', 'company']) { await page.click(`nav [data-t=${screen}]`); await audit(`"${screen}", dark`); }
 
   // ---- the same setup on another computer; first, the program's own colour
   await page.evaluate(() => localStorage.clear());
   await page.reload({waitUntil: 'domcontentloaded'});
-  for (const screen of ['cad', 'edit', 'poles', 'tools', 'ppt']) { await page.click(`nav [data-t=${screen}]`); await audit(`"${screen}", with the program's own colour`); }
-  await page.click('#settings-btn'); await page.waitForTimeout(300); await page.click('#company-open');
+  for (const screen of ['cad', 'edit', 'poles', 'dxf', 'sheet', 'batch', 'ppt', 'tools', 'company']) { await page.click(`nav [data-t=${screen}]`); await audit(`"${screen}", with the program's own colour`); }
+  await page.click('nav [data-t=company]');
   await pick(() => page.click('#company-import'), {name: 'company.json', mimeType: 'application/json', buffer: file.data});
   await page.waitForFunction(() => document.querySelector('#company-name').value !== '');
   check(await page.inputValue('#company-layers [data-k=name]') === 'Postes existentes', 'the company file sets up another computer');
   await pick(() => page.click('#company-import'), {name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"a":1}')});
   await page.waitForFunction(() => /não é um arquivo de empresa/.test(document.querySelector('#toast').textContent));
-  check(await page.isVisible('dialog #toast'), 'a wrong file is refused, and the message shows over the form');
+  check(await page.isVisible('#toast'), 'a wrong company file is refused, with a message');
   check(!errors.length, 'no errors on the page' + (errors.length ? ': ' + errors.join('; ') : ''));
   check(!barriers, 'no accessibility barrier on any screen');
   await browser.close();

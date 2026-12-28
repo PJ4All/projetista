@@ -76,7 +76,11 @@ nav button:hover{background:var(--fill);color:var(--text)}
 nav button.active{color:var(--acc-ink);background:var(--acc-soft)}
 nav button.active::before{content:"";position:absolute;left:-8px;top:12px;bottom:12px;width:3px;border-radius:0 3px 3px 0;background:var(--grad)}
 nav button:focus-visible,.iconbtn:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
-.rail-bottom{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:4px}
+/* Every tool has its own place in the menu; on a low window they sit closer, and then scroll. */
+nav{flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:none}
+nav button{flex-shrink:0}
+@media(min-width:881px) and (max-height:920px){.rail{padding:8px 0;gap:4px}.logo{width:32px;height:32px;margin-bottom:4px}nav{gap:1px}nav button{padding:5px 2px 4px;gap:2px}nav button svg{width:18px;height:18px}nav button.active::before{top:8px;bottom:8px}}
+.rail-bottom{flex-shrink:0;margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:4px}
 .iconbtn{all:unset;display:grid;place-items:center;width:40px;height:40px;border-radius:12px;cursor:pointer;color:var(--muted);transition:background .15s,color .15s}
 .iconbtn svg{width:19px;height:19px}
 .iconbtn:hover{background:var(--fill);color:var(--text)}
@@ -643,7 +647,7 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
   body{overflow:auto;flex-direction:column}
   .rail{width:100%;flex-direction:row;padding:8px 10px;height:auto}
   .logo{margin:0 6px 0 0;width:34px;height:34px}
-  nav{flex-direction:row;padding:0}
+  nav{flex:1;min-width:0;flex-direction:row;padding:0;overflow-x:auto}
   nav button{padding:6px 8px}
   nav button.active::before{display:none}
   .rail-bottom{margin:0 0 0 auto;flex-direction:row}
@@ -660,8 +664,7 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
   .tool-strip{left:10px!important;top:auto;bottom:20px}
   #poles .panel:has(#poles-work:not([hidden])),#project .panel:has(#project-work:not([hidden])){height:70vh}
 }
-/* ---------- many files, dialogs, reading aids */
-.card.full{grid-column:1/-1}
+/* ---------- many files, company, reading aids */
 .batch{list-style:none;margin:10px 0 0;padding:0;max-height:320px;overflow:auto}
 .batch:empty{display:none}
 .batch li{display:flex;gap:10px;align-items:center;padding:7px 6px;border-bottom:1px solid var(--line);font-size:12.5px}
@@ -671,18 +674,10 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
 #batch-ops{margin-top:12px}#batch-ops .pbar-track{margin-top:12px}
 .batch-foot{margin-top:12px;align-items:center}.batch-foot span[role=status]{flex:1}
 .row.other{margin-top:10px}
-dialog.box{width:560px;max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);padding:0;border:1px solid var(--line);border-radius:20px;background:var(--raised);color:var(--text);box-shadow:var(--shadow-lg);overflow:hidden}
-dialog.box.wide{width:780px}
-dialog.box[open]{display:flex;animation:rise .2s ease}
-dialog.box::backdrop{background:var(--scrim)}
-dialog.box form{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
-.box-head{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;padding:18px 14px 4px 22px}
-.box-head h2{margin:4px 0 0;font-size:18px;font-weight:650;letter-spacing:-.015em}.box-head p{margin:2px 0 0}
-.box-body{flex:1;overflow:auto;padding:4px 22px 18px}
-.box-body h3{margin:24px 0 2px;font-size:14px;font-weight:620}.box-body h3+p{margin:0 0 10px}
-.box-body .row.top{align-items:flex-start;gap:22px}
-.box-body span.f{display:block;font-size:12px;font-weight:550;color:var(--text-2);margin:12px 0 5px}
-.box-foot{display:flex;justify-content:flex-end;gap:10px;padding:14px 22px;border-top:1px solid var(--line)}
+.card h3.next{margin-top:24px}
+.from:empty{display:none}.from svg{width:14px;height:14px;vertical-align:-2px}.from{margin:10px 0 0}
+.card>span.f{display:block;font-size:12px;font-weight:550;color:var(--text-2);margin:12px 0 5px}
+.full{grid-column:1/-1}.save-line{display:flex;justify-content:flex-end}
 .logo-box{height:92px;border:1px solid var(--line);border-radius:12px;display:grid;place-items:center;background:#fff;margin-bottom:8px;padding:8px}
 .logo-box .muted{color:#5b6170}
 .logo-box img{max-width:100%;max-height:74px;object-fit:contain}
@@ -693,14 +688,14 @@ dialog.box form{display:flex;flex-direction:column;flex:1;min-height:0;min-width
 .skip{position:absolute;left:8px;top:-60px;z-index:10000;padding:10px 16px;border-radius:10px;background:var(--fillc);color:#fff;font-weight:600}
 .skip:focus{top:8px}
 .ac-list div.cur{background:var(--acc-soft)}
-html.large .rail,html.large .panel,html.large .page-inner,html.large .drawer,html.large dialog.box,html.large .toast,html.large .leaflet-control{zoom:1.18}
+html.large .rail,html.large .panel,html.large .page-inner,html.large .drawer,html.large .toast,html.large .leaflet-control{zoom:1.18}
 /* What stands beside the panel goes by --pw; the panel itself is enlarged by the zoom. */
 html.large{--pw:463px}
 html.large .panel{width:392px;left:calc(var(--gap) / 1.18);top:calc(var(--gap) / 1.18);max-height:calc((100% - 2 * var(--gap)) / 1.18)}
 .card summary{cursor:pointer;font-weight:600;font-size:12.5px;width:max-content;border-radius:6px}
 button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .panel summary:focus-visible,.lb-head:focus-visible,.ac-list :focus-visible{outline-offset:-2px}
-@media(max-width:900px){.std{grid-template-columns:1fr 1fr}.std-head{display:none}.box-body .row.top{flex-direction:column}.box-body .row.top>*{width:100%}}
+@media(max-width:900px){.std{grid-template-columns:1fr 1fr}.std-head{display:none}}
 @media(forced-colors:active){.btn,.chip,.seg button.on,nav button.active,.switch i{border:1px solid ButtonText}.switch i{forced-color-adjust:none}}
 </style>
 </head>
@@ -714,8 +709,12 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
     <button data-t="map" data-i18n-title="nav.map" title="Rules Mapper"><i data-icon="list-filter"></i><span data-i18n="nav.map_s">Rules</span></button>
     <button data-t="poles" data-i18n-title="nav.poles" title="Poles"><i data-icon="map-pin"></i><span data-i18n="nav.poles_s">Poles</span></button>
     <button data-t="project" data-i18n-title="nav.project" title="Project"><i data-icon="git-fork"></i><span data-i18n="nav.project_s">Project</span></button>
+    <button data-t="dxf" data-i18n-title="nav.dxf" title="KMZ → DXF"><i data-icon="file-up"></i><span data-i18n="nav.dxf_s">DXF</span></button>
+    <button data-t="sheet" data-i18n-title="nav.sheet" title="Drawing sheet in PDF"><i data-icon="ruler"></i><span data-i18n="nav.sheet_s">Sheet</span></button>
+    <button data-t="batch" data-i18n-title="nav.batch" title="Convert many files"><i data-icon="layers"></i><span data-i18n="nav.batch_s">Batch</span></button>
     <button data-t="ppt" data-i18n-title="nav.ppt" title="Presentations"><i data-icon="presentation"></i><span data-i18n="nav.ppt_s">Slides</span></button>
     <button data-t="tools" data-i18n-title="nav.tools" title="Tools"><i data-icon="wrench"></i><span data-i18n="nav.tools_s">Tools</span></button>
+    <button data-t="company" data-i18n-title="nav.company" title="Your company"><i data-icon="shield-check"></i><span data-i18n="nav.company_s">Company</span></button>
   </nav>
   <div class="rail-bottom">
     <img class="rail-company" id="rail-company" alt="" hidden>
@@ -1083,23 +1082,6 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
       <p data-i18n="tools.sub">Everyday shortcuts.</p></div>
     </div>
     <div class="cols">
-      <div class="card full">
-        <h3><i data-icon="layers"></i><span data-i18n="batch.title">Convert many files</span></h3>
-        <p class="muted" style="margin:-6px 0 12px" data-i18n="batch.sub">Drawings become KMZ and KMZ files become DXF, all with your company's layer standard.</p>
-        <div class="drop" data-accept=".dwg,.dxf,.kmz,.kml" id="batch-drop" role="button" tabindex="0"></div>
-        <ul class="batch" id="batch-list"></ul>
-        <div id="batch-ops" hidden>
-          <details><summary data-i18n="cad.options">Options</summary><div class="row">
-            <div><label class="f" data-i18n="cad.zone">UTM zone</label><input type="number" id="batch-zone" data-i18n-ph="common.auto" placeholder="auto" min="1" max="60"></div>
-            <div><label class="f">Datum</label><select id="batch-datum"><option value="" data-i18n="common.automatic">Automatic</option><option value="sirgas2000">SIRGAS 2000</option><option value="sad69">SAD69</option><option value="corregoalegre">Córrego Alegre</option></select></div></div></details>
-          <div class="pbar-track" id="batch-bar" role="progressbar" aria-valuemin="0" data-i18n-aria="batch.title" hidden><div class="pbar-fill" id="batch-fill"></div></div>
-          <div class="toolbar batch-foot"><span class="muted" id="batch-count" role="status"></span>
-            <button type="button" class="btn sec sm" id="batch-clear" data-i18n="batch.clear">Clear the list</button>
-            <button type="button" class="btn sec sm" id="batch-stop" data-i18n="batch.stop" hidden>Stop</button>
-            <button type="button" class="btn sm" id="batch-go"><i data-icon="sparkles"></i><span data-i18n="batch.go">Convert all</span></button></div>
-          <div class="result" id="batch-res"></div>
-        </div>
-      </div>
       <div class="card">
         <h3><i data-icon="globe"></i><span data-i18n="tools.coord">Convert coordinates</span></h3>
         <div class="row">
@@ -1153,58 +1135,142 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
     </div>
   </div>
 </section>
+<!-- ================= KMZ → DXF ================= -->
+<section class="screen page" id="dxf">
+  <div class="page-inner">
+    <div class="page-head">
+      <span class="badge"><i data-icon="file-up"></i></span>
+      <div><h1 data-i18n="dxf.title">KMZ → DXF</h1>
+      <p data-i18n="dxf.sub">Takes the KMZ back to AutoCAD: layers, blocks with their attributes and UTM coordinates.</p></div>
+    </div>
+    <div class="cols">
+      <div class="card">
+        <h3><i data-icon="file"></i><span data-i18n="common.step_file">1. File</span></h3>
+        <div class="drop" data-accept=".kmz,.kml,.dwg,.dxf" id="dxf-file" role="button" tabindex="0"></div>
+        <p class="muted from" id="dxf-from" role="status"></p>
+      </div>
+      <div class="card">
+        <h3><i data-icon="globe"></i><span data-i18n="dxf.coords">2. Coordinates</span></h3>
+        <div class="row">
+          <div><label class="f">Datum</label><select id="dxf-datum"><option value="sirgas2000">SIRGAS 2000</option><option value="sad69">SAD69</option><option value="corregoalegre">Córrego Alegre</option></select></div>
+          <div><label class="f" data-i18n="cad.zone">UTM zone</label><input type="number" id="dxf-zone" data-i18n-ph="common.auto" placeholder="auto" min="1" max="60"></div>
+          <div><label class="f" data-i18n="dxf.text">Text height (m)</label><input type="number" id="dxf-text" value="1.5" min="0.1" max="100" step="0.1"></div>
+        </div>
+        <label class="check"><input type="checkbox" id="dxf-labels" checked> <span data-i18n="dxf.labels">Write the names of lines and areas</span></label>
+        <button type="button" class="btn block" id="dxf-go"><i data-icon="download"></i><span data-i18n="dxf.go">Make the DXF</span></button>
+        <div id="dxf-status" role="status"></div>
+        <div class="result" id="dxf-res"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= PDF sheet ================= -->
+<section class="screen page" id="sheet">
+  <div class="page-inner">
+    <div class="page-head">
+      <span class="badge"><i data-icon="ruler"></i></span>
+      <div><h1 data-i18n="sheet.title">Drawing sheet in PDF</h1>
+      <p data-i18n="sheet.sub">To scale, with UTM grid, legend, north arrow and your title block.</p></div>
+    </div>
+    <form class="cols" id="sheet-form">
+      <div class="card">
+        <h3><i data-icon="file"></i><span data-i18n="common.step_file">1. File</span></h3>
+        <div class="drop" data-accept=".kmz,.kml,.dwg,.dxf" id="sheet-file" role="button" tabindex="0"></div>
+        <p class="muted from" id="sheet-from" role="status"></p>
+        <h3 class="next"><i data-icon="ruler"></i><span data-i18n="sheet.s_paper">2. Paper and scale</span></h3>
+        <div class="row">
+          <div><label class="f" data-i18n="sheet.paper">Paper</label><select id="sheet-paper"><option>A4</option><option selected>A3</option><option>A2</option><option>A1</option><option>A0</option></select></div>
+          <div><label class="f" data-i18n="sheet.turn">Orientation</label><select id="sheet-portrait"><option value="" data-i18n="sheet.landscape">Landscape</option><option value="1" data-i18n="sheet.portrait">Portrait</option></select></div>
+          <div><label class="f" data-i18n="sheet.scale">Scale</label><select id="sheet-scale"><option value="" data-i18n="sheet.fit">Automatic</option><option value="100">1:100</option><option value="200">1:200</option><option value="250">1:250</option><option value="500">1:500</option><option value="750">1:750</option><option value="1000">1:1000</option><option value="1250">1:1250</option><option value="1500">1:1500</option><option value="2000">1:2000</option><option value="2500">1:2500</option><option value="5000">1:5000</option><option value="7500">1:7500</option><option value="10000">1:10000</option><option value="20000">1:20000</option><option value="25000">1:25000</option><option value="50000">1:50000</option></select></div>
+        </div>
+        <label class="check"><input type="checkbox" id="sheet-grid" checked> <span data-i18n="sheet.grid">UTM grid with coordinates</span></label>
+        <label class="check"><input type="checkbox" id="sheet-labels" checked> <span data-i18n="sheet.labels">Names of the items</span></label>
+      </div>
+      <div class="card">
+        <h3><i data-icon="file-spreadsheet"></i><span data-i18n="sheet.s_block">3. Title block</span></h3>
+        <label class="f" data-i18n="sheet.name">Project</label><input type="text" id="sheet-title" maxlength="160">
+        <label class="f" data-i18n="sheet.client">Client</label><input type="text" id="sheet-client" maxlength="160">
+        <div class="row">
+          <div><label class="f" data-i18n="sheet.number">Sheet</label><input type="text" id="sheet-number" placeholder="01/01" maxlength="20"></div>
+          <div><label class="f" data-i18n="sheet.revision">Revision</label><input type="text" id="sheet-revision" placeholder="R00" maxlength="20"></div>
+          <div><label class="f" data-i18n="sheet.date">Date</label><input type="text" id="sheet-date" maxlength="20"></div>
+        </div>
+        <p class="muted" id="sheet-note"><span data-i18n="sheet.no_company">Your company’s name and logo can go in the title block.</span> <button type="button" class="link" id="sheet-company" data-i18n="sheet.set_company">Fill them in</button></p>
+        <button type="button" class="btn block" id="sheet-go"><i data-icon="file"></i><span data-i18n="sheet.go">Make the PDF</span></button>
+        <div id="sheet-status" role="status"></div>
+        <div class="result" id="sheet-res"></div>
+      </div>
+    </form>
+  </div>
+</section>
+
+<!-- ================= Many files ================= -->
+<section class="screen page" id="batch">
+  <div class="page-inner">
+    <div class="page-head">
+      <span class="badge"><i data-icon="layers"></i></span>
+      <div><h1 data-i18n="batch.title">Convert many files</h1>
+      <p data-i18n="batch.sub">Drawings become KMZ and KMZ files become DXF, all with your company's layer standard.</p></div>
+    </div>
+    <div class="card">
+        <div class="drop" data-accept=".dwg,.dxf,.kmz,.kml" id="batch-drop" role="button" tabindex="0"></div>
+        <ul class="batch" id="batch-list"></ul>
+        <div id="batch-ops" hidden>
+          <details><summary data-i18n="cad.options">Options</summary><div class="row">
+            <div><label class="f" data-i18n="cad.zone">UTM zone</label><input type="number" id="batch-zone" data-i18n-ph="common.auto" placeholder="auto" min="1" max="60"></div>
+            <div><label class="f">Datum</label><select id="batch-datum"><option value="" data-i18n="common.automatic">Automatic</option><option value="sirgas2000">SIRGAS 2000</option><option value="sad69">SAD69</option><option value="corregoalegre">Córrego Alegre</option></select></div></div></details>
+          <div class="pbar-track" id="batch-bar" role="progressbar" aria-valuemin="0" data-i18n-aria="batch.title" hidden><div class="pbar-fill" id="batch-fill"></div></div>
+          <div class="toolbar batch-foot"><span class="muted" id="batch-count" role="status"></span>
+            <button type="button" class="btn sec sm" id="batch-clear" data-i18n="batch.clear">Clear the list</button>
+            <button type="button" class="btn sec sm" id="batch-stop" data-i18n="batch.stop" hidden>Stop</button>
+            <button type="button" class="btn sm" id="batch-go"><i data-icon="sparkles"></i><span data-i18n="batch.go">Convert all</span></button></div>
+          <div class="result" id="batch-res"></div>
+        </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Your company ================= -->
+<section class="screen page" id="company">
+  <div class="page-inner">
+    <div class="page-head">
+      <span class="badge"><i data-icon="shield-check"></i></span>
+      <div><h1 data-i18n="company.title">Your company</h1>
+      <p data-i18n="company.sub">Goes on the KMZ files, the PDF sheets and the budgets.</p></div>
+    </div>
+    <form class="cols" id="company-form">
+      <div class="card">
+        <h3><i data-icon="file"></i><span data-i18n="company.s_id">Identification</span></h3>
+        <label class="f" data-i18n="company.name">Name</label><input type="text" id="company-name" maxlength="200" autocomplete="organization">
+          <label class="f" data-i18n="company.responsible">Technical responsible</label><input type="text" id="company-responsible" maxlength="200">
+          <label class="f" data-i18n="company.contact">Contact</label><input type="text" id="company-contact" maxlength="200">
+      </div>
+      <div class="card brand">
+        <h3><i data-icon="image"></i><span data-i18n="company.s_brand">Logo and colour</span></h3>
+        <span class="f" data-i18n="company.logo">Logo</span><div class="logo-box" id="company-logo"></div>
+          <div class="toolbar"><button type="button" class="btn sec sm" id="company-logo-pick"><i data-icon="image"></i><span data-i18n="company.pick_logo">Choose picture</span></button><button type="button" class="btn sec sm" id="company-logo-off" data-i18n="company.remove">Remove</button></div>
+          <label class="f" for="company-color" data-i18n="company.color">Colour of the program</label><div class="toolbar"><input type="color" id="company-color"><button type="button" class="btn sec sm" id="company-color-off" data-i18n="company.default_color">Use the original</button></div>
+      </div>
+      <div class="card full">
+        <h3><i data-icon="layers"></i><span data-i18n="company.layers">Layer standard</span></h3>
+        <p class="muted" data-i18n="company.layers_s">Folders whose names match get this name, colour, icon and width in every new KMZ. * stands for anything.</p>
+        <div class="std std-head" id="company-layers-head" aria-hidden="true"><span data-i18n="company.pattern">Layers named</span><span data-i18n="company.new_name">Become</span><span data-i18n="edit.color">Colour</span><span data-i18n="edit.icon">Icon</span><span data-i18n="edit.width">Width</span><span></span></div>
+        <div id="company-layers"></div>
+        <button type="button" class="btn sec sm" id="company-layer-new"><i data-icon="plus"></i><span data-i18n="company.add_layer">Add a line</span></button>
+      </div>
+      <div class="card full">
+        <h3><i data-icon="folder-open"></i><span data-i18n="company.share">Same setup for the whole team</span></h3>
+        <p class="muted" data-i18n="company.share_s">The file has all of this and your prices. Each colleague opens it once.</p>
+        <div class="toolbar"><button type="button" class="btn sec sm" id="company-export"><i data-icon="save"></i><span data-i18n="company.export">Save file</span></button><button type="button" class="btn sec sm" id="company-import"><i data-icon="folder-open"></i><span data-i18n="company.import">Open file</span></button></div>
+      </div>
+      <div class="full save-line"><button type="submit" class="btn" id="company-save"><i data-icon="save"></i><span data-i18n="common.save">Save</span></button></div>
+    </form>
+  </div>
+</section>
 </main>
 <div class="overlay" id="overlay"><div><span data-i18n="drop.title">Drop to open</span><small id="overlay-hint" data-i18n="drop.hint">DWG/DXF → CAD · KMZ → Editor · PPTX → Presentations · CSV → Points</small></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<dialog class="box" id="sheet" aria-labelledby="sheet-head">
-  <form method="dialog" id="sheet-form">
-    <div class="box-head"><h2 id="sheet-head" data-i18n="sheet.title">Drawing sheet in PDF</h2><button type="button" class="iconbtn" data-close data-i18n-title="set.close" title="Close"><i data-icon="x"></i></button></div>
-    <div class="box-body">
-      <label class="f" data-i18n="sheet.name">Project</label><input type="text" id="sheet-title" maxlength="160">
-      <label class="f" data-i18n="sheet.client">Client</label><input type="text" id="sheet-client" maxlength="160">
-      <div class="row">
-        <div><label class="f" data-i18n="sheet.number">Sheet</label><input type="text" id="sheet-number" placeholder="01/01" maxlength="20"></div>
-        <div><label class="f" data-i18n="sheet.revision">Revision</label><input type="text" id="sheet-revision" placeholder="R00" maxlength="20"></div>
-        <div><label class="f" data-i18n="sheet.date">Date</label><input type="text" id="sheet-date" maxlength="20"></div>
-      </div>
-      <div class="row">
-        <div><label class="f" data-i18n="sheet.paper">Paper</label><select id="sheet-paper"><option>A4</option><option selected>A3</option><option>A2</option><option>A1</option><option>A0</option></select></div>
-        <div><label class="f" data-i18n="sheet.turn">Orientation</label><select id="sheet-portrait"><option value="" data-i18n="sheet.landscape">Landscape</option><option value="1" data-i18n="sheet.portrait">Portrait</option></select></div>
-        <div><label class="f" data-i18n="sheet.scale">Scale</label><select id="sheet-scale"><option value="" data-i18n="sheet.fit">Automatic</option><option value="100">1:100</option><option value="200">1:200</option><option value="250">1:250</option><option value="500">1:500</option><option value="750">1:750</option><option value="1000">1:1000</option><option value="1250">1:1250</option><option value="1500">1:1500</option><option value="2000">1:2000</option><option value="2500">1:2500</option><option value="5000">1:5000</option><option value="7500">1:7500</option><option value="10000">1:10000</option><option value="20000">1:20000</option><option value="25000">1:25000</option><option value="50000">1:50000</option></select></div>
-      </div>
-      <label class="check"><input type="checkbox" id="sheet-grid" checked> <span data-i18n="sheet.grid">UTM grid with coordinates</span></label>
-      <label class="check"><input type="checkbox" id="sheet-labels" checked> <span data-i18n="sheet.labels">Names of the items</span></label>
-      <p class="muted" id="sheet-note"><span data-i18n="sheet.no_company">Your company’s name and logo can go in the title block.</span> <button type="button" class="link" id="sheet-company" data-i18n="sheet.set_company">Fill them in</button></p>
-      <div id="sheet-status" role="status"></div>
-      <div class="result" id="sheet-res"></div>
-    </div>
-    <div class="box-foot"><button type="button" class="btn" id="sheet-go"><i data-icon="file"></i><span data-i18n="sheet.go">Make the PDF</span></button></div>
-  </form>
-</dialog>
-<dialog class="box wide" id="company" aria-labelledby="company-head">
-  <form method="dialog" id="company-form">
-    <div class="box-head"><div><h2 id="company-head" data-i18n="company.title">Your company</h2><p class="muted" data-i18n="company.sub">Goes on the KMZ files, the PDF sheets and the budgets.</p></div><button type="button" class="iconbtn" data-close data-i18n-title="set.close" title="Close"><i data-icon="x"></i></button></div>
-    <div class="box-body">
-      <div class="row top">
-        <div><label class="f" data-i18n="company.name">Name</label><input type="text" id="company-name" maxlength="200" autocomplete="organization">
-          <label class="f" data-i18n="company.responsible">Technical responsible</label><input type="text" id="company-responsible" maxlength="200">
-          <label class="f" data-i18n="company.contact">Contact</label><input type="text" id="company-contact" maxlength="200"></div>
-        <div><span class="f" data-i18n="company.logo">Logo</span><div class="logo-box" id="company-logo"></div>
-          <div class="toolbar"><button type="button" class="btn sec sm" id="company-logo-pick"><i data-icon="image"></i><span data-i18n="company.pick_logo">Choose picture</span></button><button type="button" class="btn sec sm" id="company-logo-off" data-i18n="company.remove">Remove</button></div>
-          <label class="f" for="company-color" data-i18n="company.color">Colour of the program</label><div class="toolbar"><input type="color" id="company-color"><button type="button" class="btn sec sm" id="company-color-off" data-i18n="company.default_color">Use the original</button></div></div>
-      </div>
-      <h3 data-i18n="company.layers">Layer standard</h3>
-      <p class="muted" data-i18n="company.layers_s">Folders whose names match get this name, colour, icon and width in every new KMZ. * stands for anything.</p>
-      <div class="std std-head" id="company-layers-head" aria-hidden="true"><span data-i18n="company.pattern">Layers named</span><span data-i18n="company.new_name">Become</span><span data-i18n="edit.color">Colour</span><span data-i18n="edit.icon">Icon</span><span data-i18n="edit.width">Width</span><span></span></div>
-      <div id="company-layers"></div>
-      <button type="button" class="btn sec sm" id="company-layer-new"><i data-icon="plus"></i><span data-i18n="company.add_layer">Add a line</span></button>
-      <h3 data-i18n="company.share">Same setup for the whole team</h3>
-      <p class="muted" data-i18n="company.share_s">The file has all of this and your prices. Each colleague opens it once.</p>
-      <div class="toolbar"><button type="button" class="btn sec sm" id="company-export"><i data-icon="save"></i><span data-i18n="company.export">Save file</span></button><button type="button" class="btn sec sm" id="company-import"><i data-icon="folder-open"></i><span data-i18n="company.import">Open file</span></button></div>
-    </div>
-    <div class="box-foot"><button type="button" class="btn sec" data-close data-i18n="common.cancel">Cancel</button><button type="submit" class="btn" id="company-save" data-i18n="common.save">Save</button></div>
-  </form>
-</dialog>
 <div class="scrim" id="settings-scrim"></div>
 <aside class="drawer" id="settings" role="dialog" aria-modal="true" aria-labelledby="set-head" aria-hidden="true">
   <div class="drawer-head"><div><span id="set-head" data-i18n="set.title">Settings</span><small>Projetista <span id="set-version"></span></small></div>
@@ -1216,9 +1282,6 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
       <div class="set-row"><div class="lbl"><span data-i18n="set.density">Density</span></div><div class="seg" id="set-density" role="radiogroup"><button type="button" data-v="comfortable"><span data-i18n="set.comfortable">Comfortable</span></button><button type="button" data-v="compact"><span data-i18n="set.compact">Compact</span></button></div></div>
       <div class="set-row"><div class="lbl"><span data-i18n="set.large">Larger text</span><small data-i18n="set.large_hint">Bigger letters and buttons.</small></div><label class="switch"><input type="checkbox" id="set-large"><i></i></label></div>
       <div class="set-row"><div class="lbl"><span data-i18n="set.glass">Transparency</span><small data-i18n="set.glass_hint">See-through panels over the map.</small></div><label class="switch"><input type="checkbox" id="set-glass"><i></i></label></div>
-    </div></section>
-    <section class="set-sec"><div class="sec-title" data-i18n="company.title">Your company</div><div class="set-group">
-      <div class="set-row"><div class="lbl"><span data-i18n="company.set">Name, logo and layer standard</span><small data-i18n="company.set_s">Used in every file, and shared with the team.</small></div><button type="button" class="btn sec sm" id="company-open" data-i18n="company.edit">Edit</button></div>
     </div></section>
     <section class="set-sec"><div class="sec-title" data-i18n="set.map">Map</div><div class="set-group">
       <div class="set-row"><div class="lbl"><span data-i18n="set.basemap">Default base map</span></div><select id="set-basemap"><option value="satellite" data-i18n="viewer.satellite">Satellite</option><option value="map" data-i18n="viewer.map">Map</option><option value="light" data-i18n="viewer.light">Light</option><option value="terrain" data-i18n="viewer.terrain">Terrain</option></select></div>
@@ -1246,7 +1309,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
       <div><span data-i18n="key.undo">Undo</span><kbd>Ctrl Z</kbd></div>
       <div><span data-i18n="key.redo">Redo</span><kbd>Ctrl Y</kbd></div>
       <div><span data-i18n="key.poles">Poles: select, pull, move, new pole</span><kbd>V P G A</kbd></div>
-      <div><span data-i18n="key.tools">Switch tool</span><kbd>Ctrl 1–7</kbd></div>
+      <div><span data-i18n="key.tools">Switch tool</span><kbd>Ctrl 1–9</kbd></div>
       <div><span data-i18n="key.menu">Copy coordinates</span><kbd data-i18n="key.right_click">Right click</kbd></div>
     </div></section>
     <section class="set-sec"><div class="sec-title" data-i18n="set.about">About</div>

@@ -249,12 +249,20 @@ fn on_screen(st: &mut State, u: &Upload, v: &Value) -> Result<Doc> {
         let (d, _) = wanted(st, u, v)?;
         return Ok(st.company.dress(ops::cad_to_doc(&d, &t, &u.stem())));
     }
+    let ending = u.name.rsplit('.').next().unwrap_or("").to_lowercase();
+    if matches!(ending.as_str(), "dwg" | "dxf") {
+        let (d, _) = wanted(st, u, v)?;
+        let t = locate::locate(&d, &whereabouts(u, v))?
+            .transform
+            .context("NOT_LOCATED: nothing in the drawing tells where it is")?;
+        return Ok(st.company.dress(ops::cad_to_doc(&d, &t, &u.stem())));
+    }
     let doc = st.doc(u)?;
     if v["edits"].is_object() {
         let e: kmz::Edits = serde_json::from_value(v["edits"].clone()).context("invalid edits")?;
         return Ok(kmz::apply(&doc, &e).0);
     }
-    Ok(Doc::clone(&doc))
+    Ok(st.company.dress(Doc::clone(&doc)))
 }
 
 /// What the user said, or the computer knows, about where the drawing is.

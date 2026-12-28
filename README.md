@@ -29,8 +29,10 @@ Projetista works out where the drawing belongs on its own, and asks you only whe
 | **Rules Mapper** | Sort and colour KMZ items into folders with conditions such as *layer = POLES and STATE in (bad, critical)*. You can match on fields, folder, name or table. |
 | **Poles** | Open the cables KMZ and everything is worked out at once: the poles come from the distributor's BDGD (ANEEL), the cables go to the centre of the streets they follow, and each one is hung on its poles. Then **pull a cable through a pole** (click or drag) and it goes round by the streets and on to its end. Move, add, name or rule out poles; keep cables as drawn; keep only some cities; see long spans and stretches without poles. Undo and redo everything, see what it costs as you change it, save the project, and export the cables and poles to KMZ, or the poles to a table. |
 | **Project** | Open the cables KMZ and get **three more projects for the same cables, each by different streets**: the shortest, the one with the most poles already in place, and one that stays away from the original (a second way, for redundancy). They are compared by cable length, poles and stretches without poles. It also looks for **the cheapest way**, adding up cable with its slack, splice boxes, fusions, fittings, new poles and pole rent, from reference prices you can change, and writes the **budget to Excel**. Save it and continue later. Export one, export all in one KMZ, or go on with one in *Poles*. |
-| **DXF and PDF sheets** | From the KMZ editor or from a located drawing: a **DXF in UTM** (layers, blocks with attributes), or a **PDF sheet to scale**, A4 to A0, with UTM grid, legend, north arrow and title block. |
-| **Many files at once** | In *Tools*: drop several files; drawings become KMZ and KMZ files become DXF, in one zip. What could not be converted says why. |
+| **DXF** | KMZ back to CAD: a **DXF in UTM** with layers, blocks with attributes and texts. Takes a file, or what is open in the editor or in CAD. |
+| **Sheet** | A **PDF sheet to scale**, A4 to A0, with UTM grid, legend, north arrow and title block. |
+| **Batch** | Drop several files; drawings become KMZ and KMZ files become DXF, in one zip. What could not be converted says why. |
+| **Company** | Name, logo, technical responsible, colour of the program and **layer standard** (folders named `POSTE*` always get the same name, colour, icon and width). Saved to one file, prices included, that colleagues open once. In slides, use `{{_company}}`, `{{_responsible}}` and `{{_contact}}`. |
 | **Presentations** | Put `{{placeholders}}` in a PowerPoint template and fill it from CSV/JSON. You get one file per row, or one file with a repeated slide. |
 | **Tools** | Coordinate converter (SIRGAS 2000 ⇄ SAD69 ⇄ Córrego Alegre, lat/lon ⇄ UTM, EPSG codes), address → coordinates, quantity takeoff (length per layer, areas, block counts → Excel CSV), and points spreadsheet → KMZ. |
 
@@ -69,7 +71,6 @@ The gear at the bottom of the side bar opens *Settings*. Changes apply at once a
 
 | Section | Options |
 |---|---|
-| **Your company** | name, logo, technical responsible, colour of the program and **layer standard** (folders named `POSTE*` always get the same name, colour, icon and width). Saved to one file, prices included, that colleagues open once. In slides, use `{{_company}}`, `{{_responsible}}` and `{{_contact}}`. |
 | **General** | language (system, English, Português), theme (light, dark or follow the system), density (comfortable or compact), larger text, transparency of the panels |
 | **Map** | default base map, label size, cursor coordinates on/off, lat/lon in decimal degrees or degrees-minutes-seconds |
 | **Drawings** | default datum, searching addresses online, exporting texts, adjustment step. The CAD options can still override them for one drawing. |
