@@ -36,6 +36,8 @@ Projetista works out where the drawing belongs on its own, and asks you only whe
 | **Presentations** | Put `{{placeholders}}` in a PowerPoint template and fill it from CSV/JSON. You get one file per row, or one file with a repeated slide. |
 | **Tools** | Coordinate converter (SIRGAS 2000 ⇄ SAD69 ⇄ Córrego Alegre, lat/lon ⇄ UTM, EPSG codes), address → coordinates, quantity takeoff (length per layer, areas, block counts → Excel CSV), and points spreadsheet → KMZ. |
 
+**DXF**, **Sheet**, **Batch** and **Company** show a live preview beside the options: the drawing on the map with its UTM coordinates, or the sheet exactly as the PDF will be.
+
 ### Automatic georeferencing
 
 When you drop a drawing, Projetista tries these sources in order. It stops at the first one it can trust.

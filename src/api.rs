@@ -2,7 +2,8 @@
 //! What the interface can ask for: one route for each action.
 
 use crate::cad::{self, Drawing};
-use crate::geo::Datum;
+use crate::company::Company;
+use crate::geo::{self, Datum};
 use crate::georef::{self, Transform};
 use crate::kmz::Doc;
 use crate::ui::State;
@@ -845,6 +846,46 @@ pub(crate) fn run(st: &mut State, route: &str, v: Value) -> Result<Value> {
             Ok(
                 json!({"made": made, "file": download(&format!("{}.pdf", safe_name(&title)), &bytes)}),
             )
+        }
+        // What the DXF, or a file of the batch, will have, before it is made.
+        "preview" => {
+            let u = upload(&v, "file")?;
+            let options: dxf_out::Options =
+                serde_json::from_value(v["options"].clone()).unwrap_or_default();
+            let doc = on_screen(st, &u, &v)?;
+            let (_, written) = dxf_out::write(&doc, &options)?;
+            let (lon, lat) =
+                dxf_out::middle(&doc).context("EMPTY_KMZ: the file has nothing to draw")?;
+            let at = geo::sirgas_to_utm(lat, lon, written.zone, written.south, options.datum);
+            Ok(json!({
+                "geojson": kmz::geojson_text(&doc),
+                "groups": kmz::group_summary(&doc),
+                "written": written,
+                "at": [at.0, at.1],
+            }))
+        }
+        "sheet/preview" => {
+            let u = upload(&v, "file")?;
+            let options: sheet::Options =
+                serde_json::from_value(v["options"].clone()).context("invalid sheet options")?;
+            // The company's form shows what it would do before it is saved.
+            let trying: Option<Company> = if v["company"].is_object() {
+                Some(
+                    serde_json::from_value(v["company"].clone())
+                        .context("BAD_COMPANY: this is not a company file")?,
+                )
+            } else {
+                None
+            };
+            let kept = trying.map(|c| std::mem::replace(&mut st.company, c));
+            let out = match on_screen(st, &u, &v) {
+                Ok(doc) => sheet::preview(&doc, &options, &st.company),
+                Err(e) => Err(e),
+            };
+            if let Some(kept) = kept {
+                st.company = kept;
+            }
+            Ok(json!(out?))
         }
         "batch/start" => {
             st.batch.clear();

@@ -140,7 +140,7 @@ details.sec>summary:hover{color:var(--acc-ink)}
 .split.collapsed .map .leaflet-top.leaflet-left{top:48px}
 .map-empty{position:absolute;left:calc(50% + (var(--pw) + var(--gap)) / 2);top:50%;transform:translate(-50%,-50%);z-index:700;background:var(--veil);border:1px solid var(--line);border-radius:18px;padding:22px 26px 20px;color:var(--text-2);box-shadow:var(--shadow);max-width:340px;text-align:center;font-size:13px;line-height:1.5}
 .map-empty::before{content:"";display:block;width:44px;height:44px;margin:0 auto 12px;border-radius:13px;background:var(--grad);-webkit-mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M14.106%205.553a2%202%200%200%200%201.788%200l3.659-1.83A1%201%200%200%201%2021%204.619v12.764a1%201%200%200%201-.553.894l-4.553%202.277a2%202%200%200%201-1.788%200l-4.212-2.106a2%202%200%200%200-1.788%200l-3.659%201.83A1%201%200%200%201%203%2019.381V6.618a1%201%200%200%201%20.553-.894l4.553-2.277a2%202%200%200%201%201.788%200z%22/%3E%3Cpath%20d%3D%22M15%205.764v15%22/%3E%3Cpath%20d%3D%22M9%203.236v15%22/%3E%3C/svg%3E") center/30px no-repeat,linear-gradient(#000,#000);-webkit-mask-composite:xor;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M14.106%205.553a2%202%200%200%200%201.788%200l3.659-1.83A1%201%200%200%201%2021%204.619v12.764a1%201%200%200%201-.553.894l-4.553%202.277a2%202%200%200%201-1.788%200l-4.212-2.106a2%202%200%200%200-1.788%200l-3.659%201.83A1%201%200%200%201%203%2019.381V6.618a1%201%200%200%201%20.553-.894l4.553-2.277a2%202%200%200%201%201.788%200z%22/%3E%3Cpath%20d%3D%22M15%205.764v15%22/%3E%3Cpath%20d%3D%22M9%203.236v15%22/%3E%3C/svg%3E") center/30px no-repeat exclude,linear-gradient(#000,#000)}
-#pt-map .map-empty{left:50%}
+#pt-map .map-empty,.look .map-empty{left:50%}
 .map.adjusting{box-shadow:inset 0 0 0 3px var(--acc);cursor:move}
 .map.picking,.map.picking .leaflet-interactive{cursor:crosshair}
 .map-hint{position:absolute;left:calc(50% + (var(--pw) + var(--gap)) / 2);bottom:68px;max-width:calc(100% - var(--pw) - 60px);transform:translateX(-50%);z-index:900;background:var(--veil);color:var(--text);border:1px solid var(--line);padding:8px 14px;border-radius:999px;font-size:12.5px;font-weight:500;pointer-events:none;display:none;white-space:nowrap;box-shadow:var(--shadow)}
@@ -213,7 +213,7 @@ html[data-labels=lg] .leaflet-tooltip.lbl{font-size:14.5px}
 .leaflet-bar a.on{background:var(--acc-soft)!important;color:var(--acc-ink)!important}
 .map-search{position:absolute;z-index:850;left:calc(var(--gap) + var(--pw) + 56px);top:var(--gap);width:330px;display:none;align-items:center;background:var(--raised);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
 .split.collapsed .map-search{left:56px}
-#pt-map .map-search{left:56px;width:260px}
+#pt-map .map-search,.look .map-search{left:56px;width:260px}
 .map-search.show{display:flex;animation:rise .15s ease}
 .map-search>svg{margin-left:12px;color:var(--muted)}
 .map-search input,.map-search input:focus{border:0;background:none;box-shadow:none}
@@ -669,11 +669,27 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
 .batch:empty{display:none}
 .batch li{display:flex;gap:10px;align-items:center;padding:7px 6px;border-bottom:1px solid var(--line);font-size:12.5px}
 .batch li>svg{color:var(--muted)}.batch li.ok>svg{color:var(--ok)}.batch li.err>svg{color:var(--err)}
-.batch .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .batch .how{text-align:right;max-width:60%}.batch .bad{color:var(--err)}.batch .maybe{color:var(--warn)}
 #batch-ops{margin-top:12px}#batch-ops .pbar-track{margin-top:12px}
 .batch-foot{margin-top:12px;align-items:center}.batch-foot span[role=status]{flex:1}
 .row.other{margin-top:10px}
+/* The settings on one side; on the other, always in sight, what they give. */
+.page-inner:has(.work){max-width:1560px}
+.work{display:grid;grid-template-columns:minmax(340px,5fr) minmax(0,8fr);gap:18px;align-items:start}
+.work.even{grid-template-columns:minmax(420px,1fr) minmax(0,1.15fr)}
+.side{display:grid;gap:18px;min-width:0}
+.look{position:sticky;top:18px;min-width:0}
+.look .map{height:calc(100vh - 270px);min-height:340px;border-radius:14px;overflow:hidden;border:1px solid var(--line)}
+.look h3 .look-zoom{margin-left:auto;display:flex;gap:4px}
+.paper{height:calc(100vh - 270px);min-height:340px;overflow:auto;border-radius:14px;border:1px solid var(--line);background:var(--fill-2);padding:14px;display:flex}
+.paper>*{margin:auto;flex:none}.paper canvas{background:#fff;box-shadow:var(--shadow);display:block}.paper canvas[hidden]{display:none}
+.brand-look{display:flex;gap:12px;align-items:center;margin-bottom:12px}
+.brand-look .pick{padding:6px 12px;border-radius:9px;background:var(--acc-soft);color:var(--acc-ink);font-size:12.5px;font-weight:550}
+.work .std{grid-template-columns:1.2fr 1.1fr 46px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.batch .nm{all:unset;box-sizing:border-box;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;padding:3px 6px;border-radius:7px}
+.batch .nm:hover{background:var(--fill)}.batch .nm[aria-pressed=true]{background:var(--acc-soft);color:var(--acc-ink);font-weight:600}
+.batch .nm:focus-visible{outline:2px solid var(--acc)}
+@media(max-width:1080px){.work,.work.even{grid-template-columns:minmax(0,1fr)}.look{position:static}.look .map,.paper{height:62vh}}
 .card h3.next{margin-top:24px}
 .from:empty{display:none}.from svg{width:14px;height:14px;vertical-align:-2px}.from{margin:10px 0 0}
 .card>span.f{display:block;font-size:12px;font-weight:550;color:var(--text-2);margin:12px 0 5px}
@@ -1143,7 +1159,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
       <div><h1 data-i18n="dxf.title">KMZ → DXF</h1>
       <p data-i18n="dxf.sub">Takes the KMZ back to AutoCAD: layers, blocks with their attributes and UTM coordinates.</p></div>
     </div>
-    <div class="cols">
+    <div class="work"><div class="side">
       <div class="card">
         <h3><i data-icon="file"></i><span data-i18n="common.step_file">1. File</span></h3>
         <div class="drop" data-accept=".kmz,.kml,.dwg,.dxf" id="dxf-file" role="button" tabindex="0"></div>
@@ -1161,6 +1177,12 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
         <div id="dxf-status" role="status"></div>
         <div class="result" id="dxf-res"></div>
       </div>
+      </div>
+      <div class="card look">
+        <h3><i data-icon="eye"></i><span data-i18n="look.title">Preview</span></h3>
+        <div class="map" id="dxf-map"><div class="map-empty"><p data-i18n="look.empty">Open a file to see the result here.</p></div></div>
+        <div id="dxf-facts" role="status"></div>
+      </div>
     </div>
   </div>
 </section>
@@ -1173,7 +1195,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
       <div><h1 data-i18n="sheet.title">Drawing sheet in PDF</h1>
       <p data-i18n="sheet.sub">To scale, with UTM grid, legend, north arrow and your title block.</p></div>
     </div>
-    <form class="cols" id="sheet-form">
+    <form class="work" id="sheet-form"><div class="side">
       <div class="card">
         <h3><i data-icon="file"></i><span data-i18n="common.step_file">1. File</span></h3>
         <div class="drop" data-accept=".kmz,.kml,.dwg,.dxf" id="sheet-file" role="button" tabindex="0"></div>
@@ -1201,6 +1223,12 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
         <div id="sheet-status" role="status"></div>
         <div class="result" id="sheet-res"></div>
       </div>
+      </div>
+      <div class="card look">
+        <h3><i data-icon="eye"></i><span data-i18n="look.title">Preview</span><span class="look-zoom"><button type="button" class="iconbtn" data-zoom="-1" data-look="sheet" data-i18n-title="viewer.zoom_out" title="Zoom out"><i data-icon="minus"></i></button><button type="button" class="iconbtn" data-zoom="1" data-look="sheet" data-i18n-title="viewer.zoom_in" title="Zoom in"><i data-icon="plus"></i></button></span></h3>
+        <div class="paper" tabindex="0" role="region" data-i18n-aria="look.title"><p class="muted" id="sheet-empty" data-i18n="look.empty">Open a file to see the result here.</p><canvas id="sheet-canvas" role="img" data-i18n-aria="look.title" hidden></canvas></div>
+        <div id="sheet-facts" role="status"></div>
+      </div>
     </form>
   </div>
 </section>
@@ -1213,7 +1241,8 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
       <div><h1 data-i18n="batch.title">Convert many files</h1>
       <p data-i18n="batch.sub">Drawings become KMZ and KMZ files become DXF, all with your company's layer standard.</p></div>
     </div>
-    <div class="card">
+    <div class="work">
+      <div class="card">
         <div class="drop" data-accept=".dwg,.dxf,.kmz,.kml" id="batch-drop" role="button" tabindex="0"></div>
         <ul class="batch" id="batch-list"></ul>
         <div id="batch-ops" hidden>
@@ -1227,6 +1256,12 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
             <button type="button" class="btn sm" id="batch-go"><i data-icon="sparkles"></i><span data-i18n="batch.go">Convert all</span></button></div>
           <div class="result" id="batch-res"></div>
         </div>
+      </div>
+      <div class="card look">
+        <h3><i data-icon="eye"></i><span data-i18n="look.title">Preview</span></h3>
+        <div class="map" id="batch-map"><div class="map-empty"><p data-i18n="look.empty">Open a file to see the result here.</p></div></div>
+        <div id="batch-facts" role="status"></div>
+      </div>
     </div>
   </div>
 </section>
@@ -1239,7 +1274,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
       <div><h1 data-i18n="company.title">Your company</h1>
       <p data-i18n="company.sub">Goes on the KMZ files, the PDF sheets and the budgets.</p></div>
     </div>
-    <form class="cols" id="company-form">
+    <form class="work even" id="company-form"><div class="side">
       <div class="card">
         <h3><i data-icon="file"></i><span data-i18n="company.s_id">Identification</span></h3>
         <label class="f" data-i18n="company.name">Name</label><input type="text" id="company-name" maxlength="200" autocomplete="organization">
@@ -1265,6 +1300,13 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
         <div class="toolbar"><button type="button" class="btn sec sm" id="company-export"><i data-icon="save"></i><span data-i18n="company.export">Save file</span></button><button type="button" class="btn sec sm" id="company-import"><i data-icon="folder-open"></i><span data-i18n="company.import">Open file</span></button></div>
       </div>
       <div class="full save-line"><button type="submit" class="btn" id="company-save"><i data-icon="save"></i><span data-i18n="common.save">Save</span></button></div>
+      </div>
+      <div class="card look">
+        <h3><i data-icon="eye"></i><span data-i18n="look.title">Preview</span><span class="look-zoom"><button type="button" class="iconbtn" data-zoom="-1" data-look="company" data-i18n-title="viewer.zoom_out" title="Zoom out"><i data-icon="minus"></i></button><button type="button" class="iconbtn" data-zoom="1" data-look="company" data-i18n-title="viewer.zoom_in" title="Zoom in"><i data-icon="plus"></i></button></span></h3>
+        <div class="brand-look" id="brand-look" aria-hidden="true"><span class="btn sm" data-i18n="common.save">Save</span><span class="pick" data-i18n="company.color">Colour of the program</span></div>
+        <div class="paper" tabindex="0" role="region" data-i18n-aria="look.title"><p class="muted" id="company-empty" data-i18n="look.empty">Open a file to see the result here.</p><canvas id="company-canvas" role="img" data-i18n-aria="look.title" hidden></canvas></div>
+        <div id="company-facts" role="status"></div>
+      </div>
     </form>
   </div>
 </section>

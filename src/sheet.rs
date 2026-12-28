@@ -310,8 +310,44 @@ fn thousands(v: f64, pt: bool) -> String {
     if v <= -0.5 { format!("-{out}") } else { out }
 }
 
+/// The page before it becomes a file.
+struct Sheet {
+    ops: String,
+    /// In millimetres.
+    size: (f64, f64),
+    title: String,
+    logo: Option<Vec<u8>>,
+    made: Made,
+}
+
+/// The same drawing commands that go in the PDF, for the interface to paint.
+#[derive(Debug, Clone, Serialize)]
+pub struct Preview {
+    pub ops: String,
+    /// In points, as the commands.
+    pub width: f64,
+    pub height: f64,
+    pub made: Made,
+}
+
 /// Draws the sheet. Returns the PDF and the scale used.
 pub fn draw(doc: &Doc, o: &Options, company: &Company) -> Result<(Vec<u8>, Made)> {
+    let sheet = compose(doc, o, company)?;
+    let bytes = pdf(&sheet.ops, sheet.size, &sheet.title, sheet.logo.as_deref())?;
+    Ok((bytes, sheet.made))
+}
+
+pub fn preview(doc: &Doc, o: &Options, company: &Company) -> Result<Preview> {
+    let sheet = compose(doc, o, company)?;
+    Ok(Preview {
+        ops: sheet.ops,
+        width: sheet.size.0 * MM,
+        height: sheet.size.1 * MM,
+        made: sheet.made,
+    })
+}
+
+fn compose(doc: &Doc, o: &Options, company: &Company) -> Result<Sheet> {
     let (lon, lat) =
         crate::dxf_out::middle(doc).context("EMPTY_KMZ: the file has nothing to draw")?;
     let (zone, south) = (geo::zone_of(lon), lat < 0.0);
@@ -564,14 +600,16 @@ pub fn draw(doc: &Doc, o: &Options, company: &Company) -> Result<(Vec<u8>, Made)
     ] {
         cell(&mut page, x, edge + y, half, key, value, 3.4);
     }
-    let bytes = pdf(&page.out, (w, h), title, logo.as_deref())?;
-    Ok((
-        bytes,
-        Made {
+    Ok(Sheet {
+        ops: page.out,
+        size: (w, h),
+        title: title.clone(),
+        logo,
+        made: Made {
             scale,
             fits: covers(scale, 0.0),
         },
-    ))
+    })
 }
 
 fn draw_geometry(page: &mut Page, geom: &Geom, place: &impl Fn(&(f64, f64)) -> (f64, f64)) {
@@ -717,6 +755,22 @@ mod tests {
             let head = format!("{} 0 obj", i + 1);
             assert!(bytes[at..].starts_with(head.as_bytes()));
         }
+    }
+
+    #[test]
+    fn the_preview_is_the_sheet() {
+        let o = Options {
+            paper: Paper::A3,
+            portrait: true,
+            ..Default::default()
+        };
+        let seen = preview(&doc(), &o, &Company::default()).unwrap();
+        assert_eq!((seen.width.round(), seen.height.round()), (842.0, 1191.0));
+        assert_eq!(
+            seen.made.scale,
+            draw(&doc(), &o, &Company::default()).unwrap().1.scale
+        );
+        assert!(seen.ops.contains(" Tj ET"));
     }
 
     #[test]

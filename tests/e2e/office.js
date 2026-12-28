@@ -44,6 +44,14 @@ function check(cond, msg) {
     console.log(found.length ? 'FAILED -' : 'ok -', `accessibility of ${what}`, ...found.map(f => '\n  ' + f));
     barriers += found.length;
   };
+  // Points of a canvas near a colour; any ink when none is given.
+  const ink = (sel, rgb) => page.evaluate(([sel, rgb]) => {
+    const c = document.querySelector(sel); if (c.hidden || !c.width) return 0;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (rgb ? rgb.every((v, k) => Math.abs(v - d[i + k]) < 24) : d[i] + d[i + 1] + d[i + 2] < 600) n++;
+    return n;
+  }, [sel, rgb]);
+  const until = async (what, test) => { for (let i = 0; i < 100; i++) { if (await test()) return check(true, what); await page.waitForTimeout(100); } check(false, what); };
   await page.goto(url, {waitUntil: 'domcontentloaded'});
   await page.waitForTimeout(500);
 
@@ -73,6 +81,7 @@ function check(cond, msg) {
   await page.fill('#company-layers [data-k=pattern]', 'POLES*, POSTE*');
   await page.fill('#company-layers [data-k=name]', 'Postes existentes');
   await page.fill('#company-layers [data-k=color]', '#e11d48');
+  await until('the preview shows the layer standard before it is saved', async () => await ink('#company-canvas', [225, 29, 72]) > 20);
   await audit('the company form', '#company');
   await shot('company');
   const file = await saved(() => page.click('#company-export'));
@@ -94,11 +103,19 @@ function check(cond, msg) {
   await shot('editor');
   await page.click('[data-dxf=edit]');
   check(/network\.kmz/.test(await page.textContent('#dxf-from')), 'the editor hands its file to the DXF section');
+  await until('the DXF preview shows the file and its coordinates', () => page.evaluate(() => !!dxfView.data && dxfView.data.features.length > 0 && /fuso \d+S · E/.test(document.querySelector('#dxf-facts').textContent)));
   await audit('the DXF section'); await shot('dxf');
+  await page.fill('#dxf-zone', '18');
+  await until('a wrong zone is pointed out before the DXF is made', () => page.evaluate(() => /fora deste fuso/.test(document.querySelector('#dxf-facts').textContent)));
+  await page.fill('#dxf-zone', '');
   const dxf = await saved(() => page.click('#dxf-go'));
   check(/_UTM\d+[NS]\.dxf$/.test(dxf.name) && /POSTES_EXISTENTES/.test(dxf.data) && /EOF\s*$/.test(dxf.data), 'KMZ to DXF, with the changes made: ' + dxf.name);
   await page.click('nav [data-t=sheet]');
   check(/network\.kmz/.test(await page.textContent('#sheet-from')), 'the sheet section starts with what is open');
+  await until('the sheet is painted before the PDF is made', async () => await ink('#sheet-canvas') > 500);
+  await page.selectOption('#sheet-portrait', '1');
+  await until('the preview follows the paper', () => page.evaluate(() => { const c = document.querySelector('#sheet-canvas'); return c.height > c.width; }));
+  await page.selectOption('#sheet-portrait', '');
   await page.fill('#sheet-client', 'Cliente de exemplo');
   await page.fill('#sheet-number', '01/01');
   await audit('the sheet section');
@@ -122,6 +139,9 @@ function check(cond, msg) {
   fs.writeFileSync(broken, 'not a drawing');
   await pick(() => page.click('#batch-drop'), [path.join(EX, 'network_local.dxf'), path.join(EX, 'network.kmz'), broken]);
   check(await page.$$eval('#batch-list li', e => e.length) === 3, 'three files in the list');
+  await until('the batch shows the first file before converting', () => page.evaluate(() => !!batchView.data && /fuso/.test(document.querySelector('#batch-facts').textContent)));
+  await page.click('#batch-list li:nth-child(2) .nm');
+  await until('and another one on a click', () => page.evaluate(() => seen.batch === batch.files[1]));
   await page.click('#batch-go');
   await page.waitForSelector('#batch-res.show', {timeout: 30000});
   fs.unlinkSync(broken);

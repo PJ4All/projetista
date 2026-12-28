@@ -3,7 +3,7 @@
 ## 0.10.0
 
 ### Added
-- Four new sections in the menu: **DXF**, **Sheet**, **Batch** and **Company**.
+- Four new sections in the menu: **DXF**, **Sheet**, **Batch** and **Company**. Each shows a preview that follows every change, before anything is saved.
 - **Company**: name, logo, technical responsible, colour of the program and layer standard. It goes on KMZ files, PDF sheets, budgets (the name) and slides, and one file takes it, with the prices, to the whole team.
 - **KMZ to DXF**: R12, in UTM, with layers, blocks with attributes and texts.
 - **PDF sheet** to scale, A4 to A0, with UTM grid, legend, north arrow, scale bar and title block.

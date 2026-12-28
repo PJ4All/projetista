@@ -32,16 +32,17 @@ function readable(color, under, towards, least = 4.6) {
   }
   return [towards, towards, towards];
 }
+// The colours of the program made from the company's, each readable where it is used.
+function brandColors(hex) {
+  const c = rgb(hex), dark = document.documentElement.dataset.theme === 'dark', css = v => `rgb(${v.join(',')})`;
+  const line = dark ? readable(c, [21, 24, 31], 255, 3) : readable(c, [255, 255, 255], 0, 3);
+  return {'--acc': css(line), '--acc-2': css(line), '--fillc': css(readable(c, [255, 255, 255], 0)),
+    '--acc-ink': css(dark ? readable(c, [44, 40, 42], 255) : readable(c, [236, 236, 238], 0)), '--acc-soft': `rgba(${line.join(',')},.12)`, '--acc-line': `rgba(${line.join(',')},.4)`};
+}
 function applyBrand() {
-  const h = document.documentElement, names = ['--acc', '--acc-2', '--fillc', '--acc-ink', '--acc-soft', '--acc-line'];
-  names.forEach(n => h.style.removeProperty(n));
-  if (company.color) {
-    const c = rgb(company.color), dark = h.dataset.theme === 'dark', css = v => `rgb(${v.join(',')})`;
-    const line = dark ? readable(c, [21, 24, 31], 255, 3) : readable(c, [255, 255, 255], 0, 3);
-    const values = [css(line), css(line), css(readable(c, [255, 255, 255], 0)),
-      css(dark ? readable(c, [44, 40, 42], 255) : readable(c, [236, 236, 238], 0)), `rgba(${line.join(',')},.12)`, `rgba(${line.join(',')},.4)`];
-    names.forEach((n, i) => h.style.setProperty(n, values[i]));
-  }
+  const h = document.documentElement;
+  ['--acc', '--acc-2', '--fillc', '--acc-ink', '--acc-soft', '--acc-line'].forEach(n => h.style.removeProperty(n));
+  if (company.color) Object.entries(brandColors(company.color)).forEach(([n, v]) => h.style.setProperty(n, v));
   const at = $('#rail-company');
   at.hidden = !company.logo;
   if (company.logo) { at.src = company.logo; at.alt = company.name; }
@@ -69,6 +70,7 @@ function paintCompany() {
     <input type="number" data-k="width" min="0.5" max="20" step="0.5" value="${l.width ?? ''}" placeholder="—" aria-label="${esc(t('edit.width'))}">
     <button type="button" class="iconbtn" data-del title="${esc(t('company.remove'))}">${icon('trash-2')}</button></div>`).join('');
   $('#company-layers-head').hidden = !draft.layers.length;
+  if (current() === 'company') lookAt.company();
 }
 $('#company-layers').addEventListener('input', e => {
   const l = draft.layers[e.target.closest('.std').dataset.i], k = e.target.dataset.k;
@@ -146,6 +148,144 @@ const onScreen = screen => {
   if (!ed.file) throw new Error(t('err.NO_FILE'));
   return {file: ed.file, edits: {...editsBody(), legend: null}};
 };
+// ------------------------------------------------------------------ previews
+// Runs `make` a moment after the last change, and never twice at once.
+function latest(make) {
+  let timer = 0, running = false, again = false;
+  const run = async () => {
+    if (running) { again = true; return; }
+    running = true;
+    try { await make(); } finally { running = false; if (again) { again = false; run(); } }
+  };
+  return () => { clearTimeout(timer); timer = setTimeout(run, 250); };
+}
+// Paints a page of a PDF made by sheet.rs: only the commands it writes.
+function paintPage(canvas, page, logo, wide) {
+  const c = canvas.getContext('2d'), k = Math.min(wide * (devicePixelRatio || 1), 6000) / page.width, font = {};
+  canvas.width = Math.round(page.width * k); canvas.height = Math.round(page.height * k);
+  canvas.style.width = Math.round(wide) + 'px'; canvas.style.height = Math.round(wide * page.height / page.width) + 'px';
+  c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height);
+  // A PDF measures from the bottom left corner, upwards.
+  c.setTransform(k, 0, 0, -k, 0, page.height * k);
+  c.lineCap = c.lineJoin = 'round'; c.beginPath();
+  let see = 1, clip = false, v = [];
+  const color = () => `rgb(${v.slice(-3).map(x => Math.round(x * 255)).join(',')})`;
+  const fill = rule => { c.globalAlpha = see; c.fill(rule); c.globalAlpha = 1; }, ansi = new TextDecoder('windows-1252');
+  const run = {
+    rg() { c.fillStyle = color(); }, RG() { c.strokeStyle = color(); }, w() { c.lineWidth = v[0]; },
+    m() { c.moveTo(v[0], v[1]); }, l() { c.lineTo(v[0], v[1]); }, c() { c.bezierCurveTo(...v); }, h() { c.closePath(); }, re() { c.rect(...v); },
+    S() { c.stroke(); c.beginPath(); }, f() { fill('nonzero'); c.beginPath(); },
+    B() { fill('nonzero'); c.stroke(); c.beginPath(); }, 'B*'() { fill('evenodd'); c.stroke(); c.beginPath(); },
+    W() { clip = true; }, n() { if (clip) c.clip(); clip = false; c.beginPath(); },
+    q() { c.save(); }, Q() { c.restore(); }, cm() { c.transform(...v); }, gs() { see = v[0] === '/T' ? .25 : 1; },
+    Do() { if (logo) { c.save(); c.transform(1, 0, 0, -1, 0, 1); c.drawImage(logo, 0, 0, 1, 1); c.restore(); } },
+    Tf() { font.css = `${v[0] === '/FB' ? 'bold ' : ''}${v[1]}px Helvetica, Arial, "Liberation Sans", sans-serif`; }, Tm() { font.at = v; },
+    Tj() {
+      const text = ansi.decode(Uint8Array.from(v[0].slice(1, -1).match(/../g) || [], x => parseInt(x, 16)));
+      c.save(); c.transform(...font.at); c.scale(1, -1); c.font = font.css; c.fillText(text, 0, 0); c.restore();
+    },
+  };
+  for (const [word] of page.ops.matchAll(/\S+/g)) {
+    if (/^[-.\d]/.test(word)) v.push(Number(word));
+    else if (word[0] === '/' || word[0] === '<') v.push(word);
+    else { if (run[word]) run[word](); v = []; }
+  }
+}
+const picture = src => new Promise(ok => { if (!src) return ok(null); const img = new Image(); img.onload = () => ok(img); img.onerror = () => ok(null); img.src = src; });
+const papers = {sheet: {zoom: 1}, company: {zoom: 1}};
+function paintPaper(kind) {
+  const {page, logo, zoom} = papers[kind], canvas = $(`#${kind}-canvas`), room = canvas.parentElement;
+  if (!page || !room.clientWidth) return;
+  $(`#${kind}-empty`).hidden = true; canvas.hidden = false;
+  const fit = Math.min(room.clientWidth - 30, (room.clientHeight - 30) * page.width / page.height);
+  paintPage(canvas, page, logo, fit * zoom);
+}
+$$('[data-zoom]').forEach(b => b.onclick = () => {
+  const p = papers[b.dataset.look];
+  p.zoom = Math.min(5, Math.max(1, p.zoom * (b.dataset.zoom > 0 ? 1.5 : 1 / 1.5))); paintPaper(b.dataset.look);
+});
+window.addEventListener('resize', () => papers[current()] && paintPaper(current()));
+const dxfView = new Viewer('dxf-map'), batchView = new Viewer('batch-map');
+const whole = value => Math.round(value).toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en');
+// Where the drawing falls, in the numbers the DXF will have.
+function paintFacts(at, j) {
+  const w = j.written, off = j.at[0] < 100000 || j.at[0] > 900000;
+  status(at, off ? 'warn' : 'ok', esc(t('look.where', {n: whole(w.objects), datum: DATUM_NAMES[w.datum] || w.datum, zone: w.zone + (w.south ? 'S' : 'N'), e: whole(j.at[0]), north: whole(j.at[1])}))
+    + (off ? '<br>' + esc(t('look.off_zone')) : ''));
+}
+function showOn(view, j, lines, fit) {
+  j.geojson.features.forEach(f => { f.properties._point = /Point/.test(f.geometry.type); });
+  view.labels = p => p._point || lines ? p._name : null;
+  view.show(j.geojson, j.groups, {fit});
+}
+// A drawing nobody can place is offered to the CAD screen, where it can be.
+function offerPlace(at, err, file) {
+  status(at, 'warn', esc(err.message) + (err.code === 'NOT_LOCATED' && file ? ` <button type="button" class="link">${esc(t('batch.open_cad'))}</button>` : ''));
+  const b = at.querySelector('button');
+  if (b) b.onclick = () => { show('cad'); zones['cad-drop'].use(file.path || file instanceof File ? file : new File([Uint8Array.from(atob(file.b64), c => c.charCodeAt(0))], file.name)); };
+}
+const dxfOptions = () => ({datum: $('#dxf-datum').value, zone: Number($('#dxf-zone').value) || null, text_m: Number($('#dxf-text').value) || 1.5, labels: $('#dxf-labels').checked});
+const sheetOptions = () => {
+  const v = id => $('#sheet-' + id).value.trim();
+  return {paper: v('paper'), portrait: !!v('portrait'), scale: Number(v('scale')) || null, client: v('client'), grid: $('#sheet-grid').checked, labels: $('#sheet-labels').checked,
+    datum: settings.datum || 'sirgas2000', title: v('title'), number: v('number'), revision: v('revision'), date: v('date'), pt: LANG === 'pt'};
+};
+const scaleText = made => '1:' + whole(made.scale);
+// A small network with the names of the layer standard, for when no KMZ is open.
+function sampleFile(layers) {
+  const list = layers.length ? layers.slice(0, 8).map((l, i) => ({name: l.pattern.split(',')[0].replace(/\*/g, ' ').trim() || 'A', line: !!l.width || !l.icon && i % 2 === 1}))
+    : [{name: t('poles.title')}, {name: t('budget.cables'), line: true}];
+  const at = (i, n) => `${(-44.576 + n * .0006 + i * .0001).toFixed(6)},${(-20.07 - i * .0005 + n % 2 * .0002).toFixed(6)}`, steps = [0, 1, 2, 3, 4];
+  const mark = (name, inside) => `<Placemark><name>${name}</name>${inside}</Placemark>`;
+  const kml = `<kml><Document><name>${esc(t('look.sample'))}</name>` + list.map((l, i) => `<Folder><name>${esc(l.name)}</name>` + (l.line
+    ? mark('C' + (i + 1), `<LineString><coordinates>${steps.map(n => at(i, n)).join(' ')}</coordinates></LineString>`)
+    : steps.map(n => mark('P' + (n + 1), `<Point><coordinates>${at(i, n)}</coordinates></Point>`)).join('')) + '</Folder>').join('') + '</Document></kml>';
+  return {name: 'sample.kml', b64: btoa(unescape(encodeURIComponent(kml)))};
+}
+const batchBody = async x => ({file: x.file.path ? {name: x.file.name, path: x.file.path} : await readFile(x.file),
+  zone: $('#batch-zone').value || null, datum: $('#batch-datum').value || null, ...guess(),
+  options: {datum: $('#batch-datum').value || 'sirgas2000', zone: Number($('#batch-zone').value) || null}});
+const seen = {};
+const lookAt = {
+  dxf: latest(async () => {
+    const from = source.dxf, at = $('#dxf-facts');
+    if (!from) return;
+    try {
+      const j = await api('preview', {...sourceBody('dxf'), options: dxfOptions()});
+      showOn(dxfView, j, $('#dxf-labels').checked, seen.dxf !== from); seen.dxf = from;
+      paintFacts(at, j);
+    } catch (e) { offerPlace(at, e, from.file); }
+  }),
+  sheet: latest(async () => {
+    const from = source.sheet, at = $('#sheet-facts');
+    if (!from) return;
+    try {
+      const page = await api('sheet/preview', {...sourceBody('sheet'), options: sheetOptions()});
+      Object.assign(papers.sheet, {page, logo: await picture(company.logo_jpeg)}); paintPaper('sheet');
+      status(at, page.made.fits ? 'ok' : 'warn', esc(page.made.fits ? t('look.scale', {scale: scaleText(page.made)}) : t('sheet.cut', {scale: scaleText(page.made)})));
+    } catch (e) { offerPlace(at, e, from.file); }
+  }),
+  batch: latest(async () => {
+    const x = batch.files[batch.at], at = $('#batch-facts');
+    if (!x) return;
+    try {
+      const j = await api('preview', await batchBody(x));
+      showOn(batchView, j, true, seen.batch !== x); seen.batch = x;
+      paintFacts(at, j);
+    } catch (e) { offerPlace(at, e, x.file); }
+  }),
+  company: latest(async () => {
+    const trying = companyFrom(draft), colors = draft.color ? brandColors(draft.color) : {}, [button, pick] = $('#brand-look').children;
+    button.style.background = colors['--fillc'] || ''; pick.style.background = colors['--acc-soft'] || ''; pick.style.color = colors['--acc-ink'] || '';
+    try {
+      const options = {paper: 'A4', grid: true, labels: true, title: ed.file ? '' : t('look.sample'), datum: 'sirgas2000', date: $('#sheet-date').value, pt: LANG === 'pt'};
+      const page = await api('sheet/preview', {file: ed.file || sampleFile(trying.layers), company: trying, options});
+      Object.assign(papers.company, {page, logo: await picture(trying.logo_jpeg)}); paintPaper('company');
+      status($('#company-facts'), '', esc(ed.file ? t('look.company_file', {name: ed.file.name}) : t('look.company_sample')));
+    } catch (e) { status($('#company-facts'), 'warn', esc(e.message)); }
+  }),
+};
+
 // The DXF and the PDF sheet have their own screens. Each takes a file, or what is open in the
 // editor or in CAD, with the changes made there.
 const OUTPUTS = ['dxf', 'sheet'], source = {dxf: null, sheet: null};
@@ -160,7 +300,7 @@ function setSource(kind, from) {
   if (from.screen) zones[kind + '-file'].clear();
   $(`#${kind}-res`).classList.remove('show'); status($(`#${kind}-status`), '', '');
   if (kind === 'sheet') $('#sheet-title').value = from.screen === 'edit' && $('#edit-name').value || (from.file || openIn(from.screen)).name.replace(/\.[^.]+$/, '');
-  paintSource(kind);
+  paintSource(kind); lookAt[kind]();
 }
 const sourceBody = kind => {
   const from = source[kind];
@@ -175,24 +315,20 @@ OUTPUTS.forEach(kind => {
     // Another file may have been opened there since.
     if (from && from.screen && openIn(from.screen) !== from.was) source[kind] = null;
     if (!source[kind] && open) setSource(kind, {screen: open});
-    paintSource(kind);
+    paintSource(kind); lookAt[kind]();
     if (kind === 'sheet') $('#sheet-note').hidden = !!company.name;
   };
 });
-// Runs what a screen makes. A drawing nobody can place is offered to the CAD screen, where it can be.
 const makeOutput = (kind, run) => e => busy(e.currentTarget, async () => {
   const at = $(`#${kind}-status`);
   try { status(at, '', ''); await run(at); } catch (err) {
     if (err.code !== 'NOT_LOCATED' || !source[kind].file) throw err;
-    const {file} = source[kind];
-    status(at, 'warn', esc(err.message) + ` <button type="button" class="link">${esc(t('batch.open_cad'))}</button>`);
-    at.querySelector('button').onclick = () => { show('cad'); zones['cad-drop'].use(file.path ? file : new File([Uint8Array.from(atob(file.b64), c => c.charCodeAt(0))], file.name)); };
+    offerPlace(at, err, source[kind].file);
   }
 });
 $('#dxf-datum').value = settings.datum || 'sirgas2000';
 $('#dxf-go').onclick = makeOutput('dxf', async at => {
-  const options = {datum: $('#dxf-datum').value, zone: Number($('#dxf-zone').value) || null, text_m: Number($('#dxf-text').value) || 1.5, labels: $('#dxf-labels').checked};
-  const j = await api('dxf', {...sourceBody('dxf'), options}), w = j.written;
+  const j = await api('dxf', {...sourceBody('dxf'), options: dxfOptions()}), w = j.written;
   status(at, 'ok', esc(t('dxf.done', {n: w.objects, zone: w.zone + (w.south ? 'S' : 'N'), datum: DATUM_NAMES[w.datum] || w.datum})));
   offerDownload('#dxf-res', j.file);
 });
@@ -207,17 +343,15 @@ $('#dxf-go').onclick = makeOutput('dxf', async at => {
 $('#sheet-company').onclick = () => { show('company'); $('#company-name').focus(); };
 $('#sheet-form').onsubmit = e => { e.preventDefault(); $('#sheet-go').click(); };
 $('#sheet-go').onclick = makeOutput('sheet', async at => {
-  const v = id => $('#sheet-' + id).value.trim();
-  const keep = {paper: v('paper'), portrait: !!v('portrait'), scale: v('scale'), client: v('client'), grid: $('#sheet-grid').checked, labels: $('#sheet-labels').checked};
-  store.set('sheet', keep);
-  const options = {...keep, scale: Number(v('scale')) || null, datum: settings.datum || 'sirgas2000', title: v('title'), number: v('number'), revision: v('revision'), date: v('date'), pt: LANG === 'pt'};
-  const j = await api('sheet/pdf', {...sourceBody('sheet'), options}), scale = '1:' + j.made.scale.toLocaleString(LANG === 'pt' ? 'pt-BR' : 'en');
+  const options = sheetOptions(), {paper, portrait, client, grid, labels} = options;
+  store.set('sheet', {paper, portrait, client, grid, labels, scale: $('#sheet-scale').value});
+  const j = await api('sheet/pdf', {...sourceBody('sheet'), options}), scale = scaleText(j.made);
   status(at, j.made.fits ? 'ok' : 'warn', esc(t(j.made.fits ? 'sheet.done' : 'sheet.cut', {scale})));
   offerDownload('#sheet-res', j.file);
 });
 
 // ------------------------------------------------------------------ many files at once
-const batch = {files: [], running: false, stop: false};
+const batch = {files: [], at: 0, running: false, stop: false};
 const BATCH_TYPES = ['dwg', 'dxf', 'kmz', 'kml'];
 const batchType = f => f.name.split('.').pop().toLowerCase();
 function batchAdd(list) {
@@ -227,7 +361,8 @@ function batchAdd(list) {
   if (batch.files.some(x => x.state)) batch.files = [];
   good.forEach(file => batch.files.push({file, state: ''}));
   $('#batch-res').classList.remove('show');
-  paintBatch();
+  if (!batch.files[batch.at]) batch.at = 0;
+  paintBatch(); lookAt.batch();
 }
 function batchNote(x) {
   if (x.state === 'busy') return `<span class="spin"></span>`;
@@ -241,7 +376,7 @@ function batchNote(x) {
 function paintBatch() {
   const n = batch.files.length, done = batch.files.filter(x => x.state === 'ok' || x.state === 'err').length;
   $('#batch-list').innerHTML = batch.files.map((x, i) => `<li data-i="${i}" class="${x.state}">${icon(x.state === 'ok' ? 'circle-check' : x.state === 'err' ? 'triangle-alert' : 'file')}
-    <span class="nm" title="${esc(x.file.name)}">${esc(x.res ? x.res.name : x.file.name)}</span><span class="how">${batchNote(x)}</span></li>`).join('');
+    <button type="button" class="nm" aria-pressed="${i === batch.at}" title="${esc(t('look.see', {name: x.file.name}))}">${esc(x.res ? x.res.name : x.file.name)}</button><span class="how">${batchNote(x)}</span></li>`).join('');
   $('#batch-ops').hidden = !n; $('#batch-go').hidden = batch.running; $('#batch-stop').hidden = !batch.running; $('#batch-clear').hidden = batch.running;
   $('#batch-bar').hidden = !batch.running;
   $('#batch-fill').style.width = n ? done / n * 100 + '%' : 0;
@@ -249,6 +384,11 @@ function paintBatch() {
   $('#batch-count').textContent = batch.running ? t('batch.progress', {i: done, n}) : t('batch.count', {n});
 }
 $('#batch-list').addEventListener('click', e => {
+  if (e.target.closest('.nm')) {
+    batch.at = Number(e.target.closest('li').dataset.i);
+    $$('#batch-list .nm').forEach((b, i) => b.setAttribute('aria-pressed', String(i === batch.at)));
+    return lookAt.batch();
+  }
   if (!e.target.closest('[data-cad]')) return;
   const f = batch.files[e.target.closest('li').dataset.i].file;
   show('cad'); zones['cad-drop'].use(f);
@@ -264,10 +404,7 @@ $('#batch-go').onclick = async () => {
       if (batch.stop) break;
       x.state = 'busy'; paintBatch();
       try {
-        const file = x.file.path ? {name: x.file.name, path: x.file.path} : await readFile(x.file);
-        x.res = await api('batch/add', {file, zone: $('#batch-zone').value || null, datum: $('#batch-datum').value || null,
-          ...guess(),
-          options: {datum: $('#batch-datum').value || 'sirgas2000', zone: Number($('#batch-zone').value) || null}});
+        x.res = await api('batch/add', await batchBody(x));
         x.state = 'ok'; good++;
       } catch (e) { x.state = 'err'; x.error = e.message; x.code = e.code; }
       paintBatch();
@@ -294,6 +431,12 @@ $('#batch-clear').onclick = () => { batch.files = []; $('#batch-res').classList.
   el.ondrop = e => { e.preventDefault(); e.stopPropagation(); el.classList.remove('over'); dragDepth = 0; $('#overlay').classList.remove('show'); batchAdd(e.dataTransfer.files); };
 })();
 
+$('#dxf').addEventListener('input', () => lookAt.dxf());
+$('#sheet-form').addEventListener('input', () => lookAt.sheet());
+$('#batch-ops').addEventListener('input', () => lookAt.batch());
+$('#company-form').addEventListener('input', () => lookAt.company());
+onShow.batch = lookAt.batch; onShow.company = lookAt.company;
+rerenders.push(() => lookAt[current()] && lookAt[current()]());
 rerenders.push(paintBatch, paintStandardButton, paintCompany, () => OUTPUTS.forEach(paintSource));
 paintCompany();
 applyBrand();
