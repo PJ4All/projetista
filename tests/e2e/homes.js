@@ -50,6 +50,8 @@ write(`cities/${CODE}.json`, JSON.stringify({...town, outline: [[[w, s], [e, s],
   const until = async (what, test) => { for (let i = 0; i < 100; i++) { if (await test()) return check(true, what); await page.waitForTimeout(100); } check(false, what + ' — ' + await now()); };
   const audit = async what => {
     if (!await page.evaluate(() => 'axe' in window)) await page.evaluate(AXE);
+    // Half-way through a fade the colours are not the real ones.
+    await page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity));
     const found = await page.evaluate(() => window.axe.run({exclude: [['.leaflet-control-attribution']]}, {runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']}).then(r => r.violations.map(v => `${v.id}: ${v.nodes.slice(0, 3).map(x => x.target.join(' ') + ' ' + (x.any[0]?.message || '')).join(' | ')}`)));
     check(!found.length, `accessibility of ${what} ${found.join('\n  ')}`);
   };

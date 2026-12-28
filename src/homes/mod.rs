@@ -603,11 +603,11 @@ impl Homes {
             sites: n(kind::SITE),
             religious: n(kind::RELIGIOUS),
             people,
-            income: (with_income > 0.0).then(|| income / with_income),
+            income: (with_income > 0.0).then_some(income / with_income),
             blocks: blocks.len(),
             streets: streets.len(),
             area_ha,
-            density: (area_ha > 0.0).then(|| inside / area_ha),
+            density: (area_ha > 0.0).then_some(inside / area_ha),
             length_m: None,
             bounds: (addresses > 0).then(|| around.map(|v| f64::from(v) / 1e6)),
         }
@@ -628,7 +628,7 @@ impl Homes {
             Pick::Area { ring } => {
                 let flat: Vec<Pt> = ring.iter().map(|&p| self.flat(p)).collect();
                 tally.area_ha = crate::geo::area(&flat) / 1e4;
-                tally.density = (tally.area_ha > 0.0).then(|| tally.homes as f64 / tally.area_ha);
+                tally.density = (tally.area_ha > 0.0).then_some(tally.homes as f64 / tally.area_ha);
             }
             _ => {}
         }
