@@ -50,6 +50,17 @@ pub(crate) fn report(stage: &'static str, done: u64, total: u64) {
     *PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = Progress { stage, done, total };
 }
 
+/// The municipalities (IBGE codes) that meet a box.
+pub fn municipalities(bbox: [f64; 4]) -> Result<Vec<u32>> {
+    let mut codes: Vec<u32> = remote::coverage(bbox)?
+        .into_iter()
+        .map(|area| area.municipality)
+        .collect();
+    codes.sort_unstable();
+    codes.dedup();
+    Ok(codes)
+}
+
 /// Where the poles of the distributors are kept between runs.
 pub fn cache_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("PROJETISTA_CACHE") {

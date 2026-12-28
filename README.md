@@ -29,6 +29,7 @@ Projetista works out where the drawing belongs on its own, and asks you only whe
 | **Rules Mapper** | Sort and colour KMZ items into folders with conditions such as *layer = POLES and STATE in (bad, critical)*. You can match on fields, folder, name or table. |
 | **Poles** | Open the cables KMZ and everything is worked out at once: the poles come from the distributor's BDGD (ANEEL), the cables go to the centre of the streets they follow, and each one is hung on its poles. Then **pull a cable through a pole** (click or drag) and it goes round by the streets and on to its end. Move, add, name or rule out poles; keep cables as drawn; keep only some cities; see long spans and stretches without poles. Undo and redo everything, see what it costs as you change it, save the project, and export the cables and poles to KMZ, or the poles to a table. |
 | **Project** | Open the cables KMZ and get **three more projects for the same cables, each by different streets**: the shortest, the one with the most poles already in place, and one that stays away from the original (a second way, for redundancy). They are compared by cable length, poles and stretches without poles. It also looks for **the cheapest way**, adding up cable with its slack, splice boxes, fusions, fittings, new poles and pole rent, from reference prices you can change, and writes the **budget to Excel**. Save it and continue later. Export one, export all in one KMZ, or go on with one in *Poles*. |
+| **Homes** | **Count the homes** of any city in Brazil, from the addresses of the 2022 Census (IBGE): by neighbourhood, street or block, inside an area drawn on the map, or along the cables of a KMZ (homes within reach, homes per km). Shows the density, houses and flats, shops, buildings under construction, and an estimate of people and income. Exports to Excel and KMZ. |
 | **DXF** | KMZ back to CAD: a **DXF in UTM** with layers, blocks with attributes and texts. Takes a file, or what is open in the editor or in CAD. |
 | **Sheet** | A **PDF sheet to scale**, A4 to A0, with UTM grid, legend, north arrow and title block. |
 | **Batch** | Drop several files; drawings become KMZ and KMZ files become DXF, in one zip. What could not be converted says why. |
@@ -37,6 +38,8 @@ Projetista works out where the drawing belongs on its own, and asks you only whe
 | **Tools** | Coordinate converter (SIRGAS 2000 ⇄ SAD69 ⇄ Córrego Alegre, lat/lon ⇄ UTM, EPSG codes), address → coordinates, quantity takeoff (length per layer, areas, block counts → Excel CSV), and points spreadsheet → KMZ. |
 
 **DXF**, **Sheet**, **Batch** and **Company** show a live preview beside the options: the drawing on the map with its UTM coordinates, or the sheet exactly as the PDF will be.
+
+![Homes of a neighbourhood, with the density of each block](docs/screenshots/homes.jpg)
 
 | Sheet, with its preview | Batch |
 |---|---|
@@ -235,6 +238,7 @@ Your files never leave your machine: the desktop app reads them directly, and th
 
 - **address searches**, through [OpenStreetMap Nominatim](https://nominatim.org). Projetista sends one request per second at most, following its [usage policy](https://operations.osmfoundation.org/policies/nominatim/). You can turn off searching for addresses found in drawings in *Settings*, in the CAD *Options*, or with `--offline`;
 - **poles**: the map of distributors and the pole table of the distributor's BDGD, from ANEEL (kept in the cache after the first time); the city names and limits, from [IBGE](https://servicodados.ibge.gov.br/api/docs); and the streets the cables are aligned to, from OpenStreetMap (public Overpass servers, or your own in `PROJETISTA_OVERPASS`). The last Poles project is kept on your computer so you can go on with it;
+- **homes**: the addresses of the city (CNEFE) and the totals by census sector, from IBGE, kept in the cache after the first time (about 25 MB for the first city, then only its own file). To know which cities a KMZ goes through, the box around it is sent to ANEEL's map, as in *Poles*;
 - **map backgrounds**, from Esri's public map services (satellite imagery with road and place labels, street map, light grey map, terrain). Without internet the drawing is still shown, without the background.
 
 Recent project locations are remembered on your computer only, to help place the next drawing. You can turn this off, or clear them, in *Settings → Privacy & data*.
@@ -260,6 +264,7 @@ src/
   pptx.rs      PowerPoint templating
   pole_project.rs, route_project.rs, streets/   poles, streets and alternative routes
   route_cost.rs  cost of a project: cable, boxes, fusions, poles and rent
+  homes/       homes counted from the addresses of the Census
   xlsx.rs      Excel workbooks
   ops.rs       shared operations (CAD → KML, takeoff, points, coordinates)
 tests/e2e/     browser test of the interface (Playwright)

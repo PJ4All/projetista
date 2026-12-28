@@ -174,7 +174,7 @@ pub fn outline_rings(geojson: &Value) -> Vec<Vec<Pt>> {
 }
 
 /// True when the point is inside the rings (even-odd, so holes and islands count right).
-fn inside(rings: &[Vec<Pt>], p: Pt) -> bool {
+pub(crate) fn inside(rings: &[Vec<Pt>], p: Pt) -> bool {
     let mut hit = false;
     for ring in rings {
         let mut j = ring.len() - 1;

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0
+
+### Added
+- **Homes**, a new section in the menu: how many homes there are, and how close together, for any city in Brazil.
+  - By **neighbourhood, street or block**, adding up as many as you like; in any **area drawn on the map**, counted while you draw; and **along a network**: open its KMZ and see the homes within reach of the cable, and the homes per km. A KMZ with areas counts the homes inside them.
+  - Houses, flats, shops and services, buildings under construction, homes per hectare (or per 100 m of street), and an estimate of the people and of the income.
+  - The map is coloured by density: squares from far away, blocks closer, and each address up close.
+  - To **Excel** (summary, neighbourhoods, streets and blocks) and to **KMZ** (blocks by density and, if you want, one point for each address).
+  - The data are the addresses of the 2022 Census (IBGE's CNEFE), fetched the first time a city is opened and kept on your computer. What was built after 2022 is not there.
+
 ## 0.10.0
 
 ### Added

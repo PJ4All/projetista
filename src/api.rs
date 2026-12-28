@@ -138,6 +138,14 @@ impl State {
         self.doc = Some((key, doc.clone()));
         Ok(doc)
     }
+    #[allow(clippy::type_complexity)]
+    fn homes(&self) -> Result<(Arc<crate::homes::Homes>, Arc<crate::homes::Network>)> {
+        let homes = self
+            .homes
+            .as_ref()
+            .context("NO_TOWN: choose a city first")?;
+        Ok((homes.1.clone(), self.homes_network.clone()))
+    }
     fn drawing(&mut self, u: &Upload) -> Result<Arc<Drawing>> {
         let key = u.key();
         if let Some(d) = self.drawings.get(&key) {
@@ -158,6 +166,16 @@ fn upload(v: &Value, k: &str) -> Result<Upload> {
             .with_context(|| format!("NO_FILE: choose a file first ({k})"))?,
     )
     .context("invalid upload")
+}
+
+/// The lines and the outlines of an object, for counting the homes along or inside them.
+fn network_of(geom: &kmz::Geom, network: &mut crate::homes::Network) {
+    match geom {
+        kmz::Geom::Line(line) if line.len() > 1 => network.lines.push(line.clone()),
+        kmz::Geom::Polygon(rings) => network.areas.extend(rings.first().cloned()),
+        kmz::Geom::Multi(parts) => parts.iter().for_each(|part| network_of(part, network)),
+        _ => {}
+    }
 }
 
 /// The box around some lines, as `[west, south, east, north]`.
@@ -801,6 +819,122 @@ pub(crate) fn run(st: &mut State, route: &str, v: Value) -> Result<Value> {
                 )?,
                 json!({"message": msg, "zone_step": step}),
             ))
+        }
+        "homes/towns" => {
+            let q = crate::homes::plain(&s(&v, "q").unwrap_or_default());
+            if q.trim().chars().count() < 2 {
+                return Ok(json!({"towns": []}));
+            }
+            let mut found: Vec<(u8, u32, String, String)> =
+                crate::homes::towns(&crate::bdgd::cache_dir())?
+                    .into_iter()
+                    .filter_map(|(code, name, uf)| {
+                        let text = crate::homes::plain(&format!("{name} {uf}"));
+                        let rank = match () {
+                            () if crate::homes::plain(&name) == q => 0,
+                            () if text.starts_with(q.as_str()) => 1,
+                            () if q.split_whitespace().all(|w| text.contains(w)) => 2,
+                            () => return None,
+                        };
+                        Some((rank, code, name, uf))
+                    })
+                    .collect();
+            found.sort_by(|a, b| (a.0, &a.2, &a.3).cmp(&(b.0, &b.2, &b.3)));
+            found.truncate(8);
+            let towns: Vec<Value> = found
+                .into_iter()
+                .map(|(_, code, name, uf)| json!({"code": code, "name": name, "uf": uf}))
+                .collect();
+            Ok(json!({"towns": towns}))
+        }
+        // By the code of a city, or by a file: then the cities it goes through.
+        "homes/open" => {
+            let cache = crate::bdgd::cache_dir();
+            let mut network = crate::homes::Network::default();
+            let mut codes: Vec<u32> =
+                serde_json::from_value(v["codes"].clone()).unwrap_or_default();
+            if !v["file"].is_null() {
+                let doc = st.doc(&upload(&v, "file")?)?;
+                for placemark in &doc.placemarks {
+                    network_of(&placemark.geom, &mut network);
+                }
+                if network.lines.is_empty() && network.areas.is_empty() {
+                    bail!("NO_NETWORK: the file has no lines or areas");
+                }
+                codes = crate::homes::towns_of(&network, &cache)?;
+            }
+            let homes = match st.homes.as_ref().filter(|kept| kept.0 == codes) {
+                Some((_, kept)) => kept.clone(),
+                None => {
+                    // The ones before go first: a large city takes a lot of memory.
+                    st.homes = None;
+                    let homes = Arc::new(crate::homes::open(&codes, &cache)?);
+                    st.homes = Some((codes, homes.clone()));
+                    homes
+                }
+            };
+            let classes: Vec<Value> = crate::homes::CLASSES
+                .iter()
+                .map(|(from, color)| json!({"from": from, "color": color}))
+                .collect();
+            let metres: f64 = network.lines.iter().map(|l| geo::ground_length(l)).sum();
+            let out = json!({
+                "towns": homes.towns, "census": homes.census, "classes": classes,
+                "network": {"lines": network.lines, "areas": network.areas, "metres": metres},
+            });
+            st.homes_network = Arc::new(network);
+            Ok(out)
+        }
+        "homes/list" => {
+            let (homes, _) = st.homes()?;
+            let by: crate::homes::By =
+                serde_json::from_value(v["by"].clone()).context("invalid list")?;
+            let mut rows = homes.rows(by, &s(&v, "q").unwrap_or_default());
+            let total = rows.len();
+            let sum: usize = rows.iter().map(|r| r.tally.homes).sum();
+            if v["dense"].as_bool() == Some(true) {
+                // A handful of homes on a tiny piece of ground is not a dense place.
+                let key = |r: &crate::homes::Row| match by {
+                    _ if r.tally.homes < 10 => 0.0,
+                    crate::homes::By::Street => {
+                        r.tally.homes as f64 / r.tally.length_m.unwrap_or(0.0).max(50.0)
+                    }
+                    _ => r.tally.density.unwrap_or(0.0),
+                };
+                rows.sort_by(|a, b| key(b).total_cmp(&key(a)));
+            }
+            rows.truncate(v["limit"].as_u64().unwrap_or(200) as usize);
+            Ok(json!({"rows": rows, "total": total, "homes": sum}))
+        }
+        "homes/view" => {
+            let (homes, _) = st.homes()?;
+            let seen: [f64; 4] = serde_json::from_value(v["box"].clone()).context("invalid box")?;
+            Ok(json!(homes.view(seen, v["zoom"].as_f64().unwrap_or(12.0))))
+        }
+        "homes/count" => {
+            let (homes, network) = st.homes()?;
+            let pick: crate::homes::Pick =
+                serde_json::from_value(v["pick"].clone()).context("invalid choice")?;
+            let (rings, spots) = homes.marks(&pick, &network);
+            Ok(json!({"tally": homes.count(&pick, &network), "rings": rings, "spots": spots}))
+        }
+        "homes/export" => {
+            let (homes, network) = st.homes()?;
+            let pick: crate::homes::Pick =
+                serde_json::from_value(v["pick"].clone()).context("invalid choice")?;
+            let title = s(&v, "title").unwrap_or_else(|| "Casas".into());
+            let pt = v["lang"].as_str() == Some("pt");
+            let (ending, bytes) = if v["format"].as_str() == Some("xlsx") {
+                let what = s(&v, "what").unwrap_or_default();
+                let sheets = crate::homes::sheets(&homes, &pick, &network, &title, &what, pt);
+                ("xlsx", crate::xlsx::workbook(&sheets)?)
+            } else {
+                let doors = v["doors"].as_bool().unwrap_or(false);
+                let mut doc = crate::homes::document(&homes, &pick, &network, &title, doors, pt)?;
+                st.company.sign(&mut doc);
+                ("kmz", kmz::to_kmz(&doc, 7, None)?)
+            };
+            Ok(json!({"file": download(&format!("{}.{ending}", safe_name(&title)), &bytes)}))
         }
         "company/set" => {
             st.company = serde_json::from_value(v["company"].clone())
