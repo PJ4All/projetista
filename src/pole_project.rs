@@ -40,6 +40,8 @@ pub struct InPole {
     pub fixed: bool,
     /// The user said no cable hangs from it.
     pub banned: bool,
+    /// The user saw it holding a cable: it counts, whatever the chain of poles says.
+    pub seen: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -185,7 +187,12 @@ pub fn solve(request: &Request, streets: &Streets, zone: u8, south: bool) -> Ans
         span_m: request.span_m.clamp(10.0, 300.0),
         share: request.share.clamp(0.0, 10.0),
     };
-    let link = poles::link(&free, &lines, zone, south, options, &anchors);
+    let mut link = poles::link(&free, &lines, zone, south, options, &anchors);
+    let seen: Vec<usize> = (0..standing.len())
+        .filter(|&at| request.poles[at].seen && place[at] != usize::MAX)
+        .map(|at| place[at])
+        .collect();
+    poles::hang(&mut link.chains, &free, &lines, zone, south, &seen);
 
     let mut answer = Answer {
         moved,
@@ -353,6 +360,32 @@ mod tests {
         let wanted: Vec<String> = (0..12).map(|i| format!("a{i}")).collect();
         assert_eq!(found.cables[0].poles, wanted);
         assert!(found.issues.is_empty(), "{:?}", found.issues);
+    }
+
+    #[test]
+    fn a_pole_someone_saw_counts_and_takes_no_other_away() {
+        let mut request = request();
+        let before = solve(&request, &streets(), 23, true).cables[0]
+            .poles
+            .clone();
+        // One the register does not have, across the street, and one too far to be of this cable.
+        for (id, x, y) in [("n1", 120.0, -8.0), ("n2", 120.0, -60.0)] {
+            let (lon, lat) = at(x, y);
+            request.poles.push(InPole {
+                id: id.into(),
+                lon,
+                lat,
+                fixed: true,
+                seen: true,
+                ..Default::default()
+            });
+        }
+        let after = solve(&request, &streets(), 23, true).cables[0]
+            .poles
+            .clone();
+        assert_eq!(after.len(), before.len() + 1);
+        assert!(before.iter().all(|id| after.contains(id)));
+        assert_eq!(after.iter().position(|id| id == "n1"), Some(4));
     }
 
     #[test]

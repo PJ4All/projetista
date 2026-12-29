@@ -41,6 +41,10 @@ pub struct OutPole {
     pub cables: Vec<String>,
     /// Where the distributor's register puts it, when that is not where it is drawn.
     pub registered: Option<(f64, f64)>,
+    /// Someone looked at it and it is there.
+    pub checked: bool,
+    /// Its place in Street View.
+    pub view: String,
 }
 
 /// Any other place that goes in the file, such as a splice box or a new pole.
@@ -142,6 +146,12 @@ pub fn document(
             if !pole.cables.is_empty() {
                 fields.insert(say("Cabos", "Cables"), pole.cables.join(", "));
             }
+            if pole.checked {
+                fields.insert(say("Conferido", "Checked"), say("Sim", "Yes"));
+            }
+            if !pole.view.is_empty() {
+                fields.insert("Street View".into(), pole.view.clone());
+            }
             if !pole.note.is_empty() {
                 fields.insert(say("Observação", "Note"), pole.note.clone());
             }
@@ -241,8 +251,8 @@ pub fn table(poles: &[OutPole], pt: bool) -> Vec<u8> {
     let mut out = String::from("\u{feff}");
     out += &pick(
         pt,
-        "Código;Nome;Usado;Cabos;Cidade;Latitude;Longitude;Este;Norte;Fuso;Ajuste (m);Observação",
-        "Code;Name;Used;Cables;City;Latitude;Longitude;Easting;Northing;Zone;Moved (m);Note",
+        "Código;Nome;Usado;Cabos;Cidade;Latitude;Longitude;Este;Norte;Fuso;Ajuste (m);Conferido;Street View;Observação",
+        "Code;Name;Used;Cables;City;Latitude;Longitude;Easting;Northing;Zone;Moved (m);Checked;Street View;Note",
     );
     out += "\r\n";
     for pole in poles {
@@ -264,6 +274,11 @@ pub fn table(poles: &[OutPole], pt: bool) -> Vec<u8> {
             number(north, 2),
             format!("{zone}{}", if south { "S" } else { "N" }),
             pole.moved_m().map(|m| number(m, 1)).unwrap_or_default(),
+            match pole.checked {
+                true => pick(pt, "Sim", "Yes"),
+                false => String::new(),
+            },
+            cell(&pole.view),
             cell(&pole.note),
         ];
         out += &row.join(";");
@@ -299,6 +314,8 @@ mod tests {
         };
         let mut first = pole("P1", true);
         first.registered = Some((-44.975, -19.8701));
+        first.checked = true;
+        first.view = "https://maps/1".into();
         (vec![cable], vec![first, pole("P2", false)])
     }
 
@@ -323,6 +340,8 @@ mod tests {
         let pole = &doc.placemarks[1];
         assert_eq!(pole.fields["Cabos"], "Backbone");
         assert!(pole.fields["Posição no cadastro"].contains("11.1 m"));
+        assert_eq!(pole.fields["Conferido"], "Sim");
+        assert!(!doc.placemarks[2].fields.contains_key("Conferido"));
     }
 
     #[test]
@@ -368,7 +387,7 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert!(rows[1].contains("-19,8700000"));
         assert!(
-            rows[1].ends_with(";11,1;\"'=1+1;\"\"x\"\"\""),
+            rows[1].ends_with(";11,1;Sim;https://maps/1;\"'=1+1;\"\"x\"\"\""),
             "{}",
             rows[1]
         );

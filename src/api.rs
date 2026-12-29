@@ -513,6 +513,24 @@ pub(crate) fn run(st: &mut State, route: &str, v: Value) -> Result<Value> {
                 json!({"lines": lines, "names": names, "poles": pole_json, "cities": cities, "stops": stops}),
             )
         }
+        "poles/marks" => {
+            // The poles someone marked by hand, to compare with the ones found here.
+            let doc = st.doc(&upload(&v, "file")?)?;
+            let marks: Vec<Value> = doc
+                .placemarks
+                .iter()
+                .filter_map(|placemark| match &placemark.geom {
+                    kmz::Geom::Point(p) => {
+                        Some(json!({"name": placemark.name, "folder": placemark.group, "at": p}))
+                    }
+                    _ => None,
+                })
+                .collect();
+            if marks.is_empty() {
+                bail!("NO_MARKS: this file has no points");
+            }
+            Ok(json!({"marks": marks}))
+        }
         "poles/clip" => {
             // Cuts the cables to the towns that were kept.
             let lines: Vec<Vec<(f64, f64)>> = serde_json::from_value(v["lines"].clone())
