@@ -64,7 +64,7 @@ jobs:
           PROJETISTA_OVERPASS=http://127.0.0.1:7899/ PROJETISTA_CACHE="$RUNNER_TEMP/cache" ./target/debug/projetista ui --no-browser &
           sleep 2
           failed=0
-          for suite in ui poles project office homes; do
+          for suite in ui poles poledraw project office homes; do
             PROJETISTA_CACHE="$RUNNER_TEMP/cache" node "tests/e2e/$suite.js" http://127.0.0.1:7878 screenshots > "$suite.log" 2>&1 || {
               failed=1
               # The reason, on the run's page, without opening the log.

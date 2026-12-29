@@ -190,6 +190,61 @@ fn bounds(lines: &[Vec<(f64, f64)>]) -> [f64; 4] {
     bounds
 }
 
+/// The poles in a box, from the BDGD of the distributor that serves it, and the towns they are in,
+/// the one with most poles first, so a backbone that crosses several can be kept to some of them.
+fn poles_and_towns(area: [f64; 4]) -> Result<(Vec<Value>, Vec<Value>)> {
+    let cache = crate::bdgd::cache_dir();
+    let poles = crate::bdgd::poles_in_area(area, &cache)?;
+    let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
+    for pole in &poles {
+        *counts.entry(pole.municipality).or_default() += 1;
+    }
+    let mut codes: Vec<u32> = counts.keys().copied().filter(|&code| code > 0).collect();
+    codes.sort_by_key(|code| std::cmp::Reverse(counts[code]));
+    let cities = crate::cities::lookup(&codes, &cache)
+        .into_iter()
+        .map(|city| {
+            json!({"code": city.code, "name": city.name, "uf": city.uf,
+                "poles": counts[&city.code], "outline": city.outline})
+        })
+        .collect();
+    let poles = poles
+        .iter()
+        .map(|pole| json!({"id": pole.id, "lon": pole.lon, "lat": pole.lat, "mun": pole.municipality, "rural": pole.rural}))
+        .collect();
+    Ok((poles, cities))
+}
+
+/// A box of real places, not larger than a town.
+fn checked_area(area: [f64; 4]) -> Result<[f64; 4]> {
+    const WIDEST: f64 = 0.5;
+    let [west, south, east, north] = area;
+    let real = west <= east && south <= north && west >= -180.0 && east <= 180.0;
+    if !real || south < -90.0 || north > 90.0 {
+        bail!("NO_PLACE: this is not a place on the map");
+    }
+    if east - west > WIDEST || north - south > WIDEST {
+        bail!("FAR_APART: the stretch is too long; draw it in smaller parts");
+    }
+    Ok(area)
+}
+
+/// Lines over the whole box between two clicks: the way between them may leave the straight line,
+/// and the next click of the same neighbourhood finds the same streets already there.
+fn route_area(ends: [(f64, f64); 2]) -> Vec<Vec<(f64, f64)>> {
+    const STEP: f64 = 0.01;
+    const WIDE: f64 = 0.08;
+    let [west, south, east, north] = bounds(&[ends.to_vec()]);
+    if east - west > WIDE || north - south > WIDE {
+        return vec![ends.to_vec()];
+    }
+    let rows = ((north - south) / STEP).ceil().max(1.0) as usize;
+    (0..=rows)
+        .map(|row| south + (north - south) * row as f64 / rows as f64)
+        .map(|lat| vec![(west, lat), (east, lat)])
+        .collect()
+}
+
 /// The UTM zone and hemisphere to measure the cables in, from where they are:
 /// lines are `(lon, lat)` degrees, so the zone never needs to be asked.
 fn work_zone(lines: &[Vec<(f64, f64)>]) -> (u8, bool) {
@@ -485,33 +540,31 @@ pub(crate) fn run(st: &mut State, route: &str, v: Value) -> Result<Value> {
                     _ => None,
                 })
                 .collect();
-            // The poles come from the BDGD of the distributor that serves these cables.
-            let poles = crate::bdgd::poles_in_area(around, &crate::bdgd::cache_dir())?;
+            let (poles, cities) = poles_and_towns(around)?;
             if poles.is_empty() {
                 bail!("NO_POLES: the BDGD has no poles along these cables");
             }
-            let pole_json: Vec<Value> = poles
-                .iter()
-                .map(|pole| json!({"id": pole.id, "lon": pole.lon, "lat": pole.lat, "mun": pole.municipality, "rural": pole.rural}))
-                .collect();
-            // The towns the poles are in, the one with most poles first, so a backbone that
-            // crosses several can be kept to some of them.
-            let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
-            for pole in &poles {
-                *counts.entry(pole.municipality).or_default() += 1;
-            }
-            let mut codes: Vec<u32> = counts.keys().copied().filter(|&code| code > 0).collect();
-            codes.sort_by_key(|code| std::cmp::Reverse(counts[code]));
-            let cities: Vec<Value> = crate::cities::lookup(&codes, &crate::bdgd::cache_dir())
-                .into_iter()
-                .map(|city| {
-                    json!({"code": city.code, "name": city.name, "uf": city.uf,
-                        "poles": counts[&city.code], "outline": city.outline})
-                })
-                .collect();
             Ok(
-                json!({"lines": lines, "names": names, "poles": pole_json, "cities": cities, "stops": stops}),
+                json!({"lines": lines, "names": names, "poles": poles, "cities": cities, "stops": stops}),
             )
+        }
+        "poles/area" => {
+            // The poles of a place, to draw the cables over them instead of opening a file.
+            let area: [f64; 4] = serde_json::from_value(v["area"].clone())
+                .context("NO_PLACE: choose a place first")?;
+            let (poles, cities) = poles_and_towns(checked_area(area)?)?;
+            Ok(json!({"poles": poles, "cities": cities}))
+        }
+        "poles/route" => {
+            // The way along the streets between two clicks. Without one the page draws a straight line.
+            let ends: [(f64, f64); 2] = serde_json::from_value(v["ends"].clone())
+                .context("NO_PLACE: choose a place first")?;
+            let around = route_area(ends);
+            let (zone, south) = work_zone(&around);
+            let streets = st
+                .streets(&around, zone, south)
+                .context("OSM_UNAVAILABLE: the streets could not be fetched")?;
+            Ok(json!({"line": streets.route(ends[0], ends[1])}))
         }
         "poles/marks" => {
             // The poles someone marked by hand, to compare with the ones found here.
@@ -1103,6 +1156,32 @@ pub(crate) fn run(st: &mut State, route: &str, v: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_is_a_box_of_a_town_at_most() {
+        assert!(checked_area([-44.6, -20.1, -44.5, -20.0]).is_ok());
+        for (area, code) in [
+            ([-44.5, -20.1, -44.6, -20.0], "NO_PLACE"),
+            ([-44.6, -95.0, -44.5, -94.9], "NO_PLACE"),
+            ([-44.6, f64::NAN, -44.5, -20.0], "NO_PLACE"),
+            ([-50.0, -20.1, -44.5, -20.0], "FAR_APART"),
+        ] {
+            let error = checked_area(area).unwrap_err().to_string();
+            assert!(error.starts_with(code), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_streets_between_two_clicks_are_the_same_the_other_way() {
+        let (a, b) = ((-44.585, -20.085), (-44.565, -20.065));
+        let there = crate::osm::tiles(&route_area([a, b]));
+        assert_eq!(there, crate::osm::tiles(&route_area([b, a])));
+        // The corners the straight line does not pass by are there too.
+        let corner = crate::osm::tiles(&[vec![(-44.585, -20.065)]]);
+        assert!(corner.iter().all(|tile| there.contains(tile)));
+        // Far apart, only what is along the way.
+        assert_eq!(route_area([a, (-44.0, -20.0)]).len(), 1);
+    }
 
     #[test]
     fn poles_are_measured_in_the_cables_own_zone() {

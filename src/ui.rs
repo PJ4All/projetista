@@ -24,6 +24,7 @@ const ROUTES_JS: &str = include_str!("ui/routes.js");
 const POLES_JS: &str = include_str!("ui/poles.js");
 const HOMES_JS: &str = include_str!("ui/homes.js");
 const POLECHECK_JS: &str = include_str!("ui/polecheck.js");
+const POLEDRAW_JS: &str = include_str!("ui/poledraw.js");
 const I18N_JS: &str = include_str!("ui/i18n.js");
 const ICONS_JS: &str = include_str!("ui/icons.js");
 const LEAFLET_JS: &str = include_str!("ui/vendor/leaflet/leaflet.js");
@@ -171,6 +172,7 @@ fn embedded(path: &str) -> Option<(&'static [u8], &'static str)> {
         "/poles.js" => (POLES_JS.as_bytes(), js),
         "/homes.js" => (HOMES_JS.as_bytes(), js),
         "/polecheck.js" => (POLECHECK_JS.as_bytes(), js),
+        "/poledraw.js" => (POLEDRAW_JS.as_bytes(), js),
         "/i18n.js" => (I18N_JS.as_bytes(), js),
         "/icons.js" => (ICONS_JS.as_bytes(), js),
         "/vendor/leaflet/leaflet.js" => (LEAFLET_JS.as_bytes(), js),
