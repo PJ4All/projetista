@@ -691,9 +691,9 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
 #homes-legend{position:absolute;right:0;top:0;z-index:800;width:auto;padding:12px 14px}
 #homes-legend b{display:block;font-size:12.5px;margin-bottom:6px}
 #homes-legend div{display:flex;align-items:center;gap:8px;font-size:12px;line-height:1.75}
-#homes-legend div span+span{margin-left:auto;padding-left:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+#homes-legend i~span+span{margin-left:auto;padding-left:14px;color:var(--muted);font-variant-numeric:tabular-nums}
 #homes-legend i,.homes-row i{width:14px;height:14px;border-radius:4px;background:var(--c);box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
-#homes-legend i.dot{width:11px;height:11px;margin:0 1.5px;border-radius:50%;box-shadow:0 0 0 1px #14161d}
+#homes-legend .homes-pin{margin:2px 0}#homes-legend hr{border:0;border-top:1px solid var(--line);margin:8px 0 6px}
 #homes-legend small{display:block;color:var(--muted);font-size:11.5px;margin-top:6px;max-width:190px;line-height:1.4}
 .homes-row i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
 .homes-now .cap{font-size:12px;color:var(--muted)}
@@ -707,6 +707,10 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
 @media (max-width:1250px){#homes-legend{top:52px}}
 .homes-tag{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;text-align:center;font:600 12px/1.25 var(--sans,inherit);color:#14161d;background:rgba(255,255,255,.92);border-radius:8px;padding:3px 8px;box-shadow:0 1px 4px rgba(0,0,0,.35);pointer-events:none}
 .homes-tag small{display:block;font-weight:500;font-size:11px;color:#4b5563}
+.homes-tag .i{width:13px;height:13px;margin-right:3px;vertical-align:-2px}.homes-tag.n .i{filter:drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1px #000)}
+.homes-now .cb span .i,#homes-legend .homes-pin .i{flex:0 0 auto}.homes-now .cb span .i{width:13px;height:13px;margin-right:4px;vertical-align:-2px}
+.homes-pin{width:var(--s);height:var(--s);box-sizing:border-box;display:grid;place-items:center;border-radius:28%;background:#fff;color:#14161d;box-shadow:0 0 0 1px rgba(0,0,0,.55),0 1px 3px rgba(0,0,0,.4)}
+.homes-pin .i{width:72%;height:72%;margin:0}.homes-pin.building{background:#1d4ed8;color:#fff;box-shadow:0 0 0 1.5px #fff,0 1px 4px rgba(0,0,0,.6)}.homes-pin.store{background:#0e7490;color:#fff}
 .homes-tag.n{background:none;box-shadow:none;padding:0;color:#fff;font-size:13px;text-shadow:0 0 3px #000,0 0 3px #000,0 1px 2px #000}
 .homes-tag.on{background:#1d4ed8;color:#fff}.homes-tag.on small{color:#dbeafe}
 /* ---------- many files, company, reading aids */

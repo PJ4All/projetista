@@ -19,8 +19,9 @@ fn gap(a: Pt, b: Pt) -> f64 {
 }
 
 /// The outline of a block from its sides, in metres, in any order and direction. Where a side is
-/// missing (a river, a railway, a wall without addresses) it goes straight across.
-pub fn ring(sides: &[Vec<Pt>]) -> Vec<Pt> {
+/// missing (a river, a railway, a wall without addresses) it goes straight across, and the second
+/// value is false.
+pub fn ring(sides: &[Vec<Pt>]) -> (Vec<Pt>, bool) {
     const SAME: f64 = 0.5;
     let mut pieces: Vec<Vec<Pt>> = sides.iter().filter(|s| s.len() > 1).cloned().collect();
     let mut rings: Vec<Vec<Pt>> = Vec::new();
@@ -63,6 +64,7 @@ pub fn ring(sides: &[Vec<Pt>]) -> Vec<Pt> {
             lines.push(line);
         }
     }
+    let closed = lines.is_empty() && !rings.is_empty();
     // What is left is joined end to end, the nearest first.
     let length = |l: &Vec<Pt>| l.windows(2).map(|w| gap(w[0], w[1])).sum::<f64>();
     lines.sort_by(|a, b| length(b).total_cmp(&length(a)));
@@ -96,11 +98,203 @@ pub fn ring(sides: &[Vec<Pt>]) -> Vec<Pt> {
     if best.len() > 1 && gap(best[0], best[best.len() - 1]) < SAME {
         best.pop();
     }
-    best
+    (best, closed)
+}
+
+/// A piece of ground along one side of a street: the line, which side, and from where to where.
+struct Strip<'a> {
+    line: &'a [Pt],
+    left: bool,
+    from: f64,
+    to: f64,
+}
+
+/// Where a point is along a line: metres to it, metres from its start, and whether it is on its
+/// left. `None` past its ends.
+fn beside(line: &[Pt], p: Pt) -> Option<(f64, f64, bool)> {
+    let mut best: Option<(f64, f64, bool, bool)> = None;
+    let mut start = 0.0;
+    for (i, w) in line.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let long = dx.hypot(dy);
+        if long < 1e-6 {
+            continue;
+        }
+        let along = ((p.0 - a.0) * dx + (p.1 - a.1) * dy) / long;
+        let t = along.clamp(0.0, long);
+        let away = gap(p, (a.0 + dx * t / long, a.1 + dy * t / long));
+        if best.is_none_or(|b| away < b.0) {
+            let past = (i == 0 && along < -1.0) || (i + 2 == line.len() && along > long + 1.0);
+            let left = dx * (p.1 - a.1) - dy * (p.0 - a.0) > 0.0;
+            best = Some((away, start + t, left, past));
+        }
+        start += long;
+    }
+    best.filter(|b| !b.3).map(|b| (b.0, b.1, b.2))
+}
+
+/// The outline of a block with the lots its front doors open to, in metres. At the edge of a town
+/// IBGE draws only the street of a block, and going straight across would leave its houses out.
+/// `others` are the blocks around, which it does not enter.
+pub fn lots(ring: &[Pt], sides: &[Vec<Pt>], doors: &[Pt], others: &[&[Pt]]) -> Option<Vec<Pt>> {
+    /// Metres from the street to the back of a lot, and squares of the drawing.
+    const DEEP: f64 = 28.0;
+    const CELL: f64 = 2.5;
+    let mut found: HashMap<(usize, bool), (f64, f64, usize)> = HashMap::new();
+    for &door in doors {
+        let near = sides
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| beside(line, door).map(|b| (i, b)))
+            .min_by(|a, b| a.1.0.total_cmp(&b.1.0));
+        if let Some((i, (away, along, left))) = near
+            && (1.0..DEEP + 12.0).contains(&away)
+        {
+            let at = found.entry((i, left)).or_insert((along, along, 0));
+            *at = (at.0.min(along), at.1.max(along), at.2 + 1);
+        }
+    }
+    let strips: Vec<Strip> = found
+        .iter()
+        .filter(|((i, left), at)| {
+            // A few doors noted on the wrong side of the street do not take that side.
+            let across = found.get(&(*i, !left)).map_or(0, |a| a.2);
+            let enough = at.2 >= 3 || doors.len() < 8;
+            enough && (at.2 > across || (at.2 >= 4 && at.2 * 3 >= across * 2))
+        })
+        .map(|(&(i, left), at)| Strip {
+            line: &sides[i],
+            left,
+            from: at.0 - 10.0,
+            to: at.1 + 10.0,
+        })
+        .collect();
+    let points = strips.iter().flat_map(|s| s.line).chain(ring).copied();
+    let b = super::bounds(points)?;
+    let edge = DEEP + 2.0 * CELL;
+    let (x0, y0) = (b[0] - edge, b[1] - edge);
+    let w = ((b[2] - x0 + edge) / CELL).ceil() as usize;
+    let h = ((b[3] - y0 + edge) / CELL).ceil() as usize;
+    if strips.is_empty() || w * h > 1_000_000 {
+        return None;
+    }
+    let drawn = |rings: &[&[Pt]]| {
+        let mut grid = vec![false; w * h];
+        for ring in rings {
+            let ring: Vec<Pt> = ring
+                .iter()
+                .map(|p| ((p.0 - x0) / CELL, (p.1 - y0) / CELL))
+                .collect();
+            fill(&mut grid, w, h, &ring);
+        }
+        grid
+    };
+    let mut grid = drawn(&[ring]);
+    let taken = drawn(others);
+    let mut added = 0;
+    for s in &strips {
+        let near = super::bounds(s.line.iter().copied())?;
+        let cells = |low: f64, high: f64, start: f64, n: usize| {
+            let from = ((low - DEEP - start) / CELL).max(0.0) as usize;
+            from..(((high + DEEP - start) / CELL).ceil() as usize).min(n)
+        };
+        for y in cells(near[1], near[3], y0, h) {
+            for x in cells(near[0], near[2], x0, w) {
+                let i = y * w + x;
+                if grid[i] || taken[i] {
+                    continue;
+                }
+                let p = (x0 + (x as f64 + 0.5) * CELL, y0 + (y as f64 + 0.5) * CELL);
+                if beside(s.line, p).is_some_and(|(away, along, left)| {
+                    away <= DEEP && left == s.left && (s.from..=s.to).contains(&along)
+                }) {
+                    grid[i] = true;
+                    added += 1;
+                }
+            }
+        }
+    }
+    if f64::from(added) * CELL * CELL < 150.0 {
+        return None;
+    }
+    // The line of the street is between two squares: this joins what it parts.
+    let mut grid = grow(&grid, w, h, 1);
+    close_holes(&mut grid, w, h);
+    grid.iter_mut().for_each(|c| *c = !*c);
+    let grid = grow(&grid, w, h, 1);
+    // And this takes away what is too thin to be a lot.
+    let mut grid = grow(&grid, w, h, 1);
+    grid.iter_mut().for_each(|c| *c = !*c);
+    let mut grid = grow(&grid, w, h, 1);
+    for (c, first) in grid.iter_mut().zip(drawn(&[ring])) {
+        *c |= first;
+    }
+    trace(&grid, w, h)
+        .into_iter()
+        .map(|r| {
+            let back = |(x, y): (usize, usize)| (x0 + x as f64 * CELL, y0 + y as f64 * CELL);
+            simpler(&r.into_iter().map(back).collect::<Vec<_>>(), CELL * 1.3)
+        })
+        .max_by(|a, b| crate::geo::area(a).total_cmp(&crate::geo::area(b)))
+}
+
+/// Parts an outline among the neighbourhoods of its front doors: each spot goes to the nearest door.
+pub fn parted(ring: &[Pt], doors: &[(Pt, u32)]) -> Vec<(u32, Vec<Pt>)> {
+    let Some(b) = super::bounds(ring.iter().copied()) else {
+        return Vec::new();
+    };
+    let cell = ((b[2] - b[0]).max(b[3] - b[1]) / 150.0).max(3.0);
+    let w = ((b[2] - b[0]) / cell).ceil() as usize + 2;
+    let h = ((b[3] - b[1]) / cell).ceil() as usize + 2;
+    let place = |p: &Pt| ((p.0 - b[0]) / cell + 1.0, (p.1 - b[1]) / cell + 1.0);
+    let mut whole = vec![false; w * h];
+    fill(
+        &mut whole,
+        w,
+        h,
+        &ring.iter().map(place).collect::<Vec<_>>(),
+    );
+    let near = rstar::RTree::bulk_load(
+        doors
+            .iter()
+            .map(|d| rstar::primitives::GeomWithData::new([d.0.0, d.0.1], d.1))
+            .collect(),
+    );
+    let mut grids: HashMap<u32, Vec<bool>> = HashMap::new();
+    for i in (0..w * h).filter(|&i| whole[i]) {
+        let at = [
+            b[0] + ((i % w) as f64 - 0.5) * cell,
+            b[1] + ((i / w) as f64 - 0.5) * cell,
+        ];
+        if let Some(door) = near.nearest_neighbor(at) {
+            grids.entry(door.data).or_insert_with(|| vec![false; w * h])[i] = true;
+        }
+    }
+    let back = |(x, y): (usize, usize)| {
+        (
+            b[0] + (x as f64 - 1.0) * cell,
+            b[1] + (y as f64 - 1.0) * cell,
+        )
+    };
+    let mut out: Vec<(u32, Vec<Pt>)> = grids
+        .into_iter()
+        .flat_map(|(hood, grid)| trace(&grid, w, h).into_iter().map(move |r| (hood, r)))
+        .map(|(hood, r)| {
+            let ring: Vec<Pt> = r.into_iter().map(back).collect();
+            (hood, simpler(&ring, cell * 1.3))
+        })
+        .filter(|(_, r)| r.len() > 2 && crate::geo::area(r) > 60.0)
+        .collect();
+    out.sort_by_key(|o| o.0);
+    out
 }
 
 /// Metres from a point to an outline; 0 inside it.
 pub fn distance(ring: &[Pt], p: Pt) -> f64 {
+    if ring.is_empty() {
+        return f64::INFINITY;
+    }
     if crate::cities::inside(&[ring.to_vec()], p) {
         return 0.0;
     }
@@ -331,12 +525,43 @@ mod tests {
             vec![(100.0, 0.0), (100.0, 80.0)],
             vec![(0.0, 80.0), (100.0, 80.0)],
         ];
-        let whole = ring(&sides);
+        let (whole, closed) = ring(&sides);
+        assert!(closed);
         assert_eq!(whole.len(), 4);
         assert!((crate::geo::area(&whole) - 8000.0).abs() < 1e-6);
         // Without one side it goes straight across.
-        assert!((crate::geo::area(&ring(&sides[..3])) - 8000.0).abs() < 1e-6);
-        assert!(ring(&[]).is_empty());
+        assert!((crate::geo::area(&ring(&sides[..3]).0) - 8000.0).abs() < 1e-6);
+        assert!(!ring(&sides[..3]).1 && ring(&[]).0.is_empty());
+    }
+
+    #[test]
+    fn a_street_at_the_edge_of_town_has_the_lots_behind_its_doors() {
+        // One street, with doors only to its south, and a block of others at one end.
+        let sides = [vec![(0.0, 0.0), (100.0, 0.0)]];
+        let mut doors: Vec<Pt> = (0..10).map(|i| (5.0 + 10.0 * f64::from(i), -6.0)).collect();
+        doors.push((50.0, 6.0));
+        let (street, closed) = ring(&sides);
+        assert!(!closed);
+        let whole = lots(&street, &sides, &doors, &[]).expect("there are lots");
+        let area = crate::geo::area(&whole);
+        assert!((area - 2800.0).abs() < 350.0, "{area}");
+        assert!(doors[..10].iter().all(|&d| distance(&whole, d) == 0.0));
+        assert!(distance(&whole, doors[10]) > 3.0);
+        let other = square(60.0, -50.0, 50.0);
+        let less = lots(&street, &sides, &doors, &[&other]).expect("there are lots");
+        assert!(crate::geo::area(&less) < area - 900.0);
+        // A block already whole stays as IBGE drew it.
+        assert!(lots(&square(0.0, -100.0, 100.0), &sides, &doors[..10], &[]).is_none());
+    }
+
+    #[test]
+    fn a_block_in_two_neighbourhoods_is_parted_between_them() {
+        let door = |i: i32, hood| ((f64::from(i) * 10.0 + 5.0, 5.0), hood);
+        let doors: Vec<(Pt, u32)> = (0..10).map(|i| door(i, u32::from(i > 5))).collect();
+        let parts = parted(&square(0.0, 0.0, 100.0), &doors);
+        assert_eq!(parts.iter().map(|p| p.0).collect::<Vec<_>>(), [0, 1]);
+        assert!((crate::geo::area(&parts[0].1) - 6000.0).abs() < 500.0);
+        assert!((crate::geo::area(&parts[1].1) - 4000.0).abs() < 500.0);
     }
 
     #[test]

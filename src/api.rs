@@ -937,7 +937,12 @@ pub(crate) fn run(st: &mut State, route: &str, v: Value) -> Result<Value> {
             let (homes, network) = st.homes()?;
             let seen: [f64; 4] = serde_json::from_value(v["box"].clone()).context("invalid box")?;
             let pick = serde_json::from_value(v["pick"].clone()).context("invalid choice")?;
-            Ok(json!({"doors": homes.doors_of(&pick, &network, seen)}))
+            let doors = if v["buildings"].as_bool().unwrap_or(false) {
+                homes.buildings_of(&pick, &network, seen)
+            } else {
+                homes.doors_of(&pick, &network, seen)
+            };
+            Ok(json!({"doors": doors}))
         }
         "homes/count" => {
             let (homes, network) = st.homes()?;

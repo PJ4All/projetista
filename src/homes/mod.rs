@@ -63,6 +63,9 @@ const EDGE: f64 = 8.0;
 const MOST_SHAPES: usize = 1500;
 /// Most front doors sent to the map at once.
 const MOST_SPOTS: usize = 4000;
+/// Flats at one door that make a building; fewer are houses split in two or three.
+const BUILDING: usize = 4;
+const MOST_BUILDINGS: usize = 600;
 
 /// One address of the Census. A municipality may have millions, so it is kept small.
 #[derive(Debug, Clone, Copy)]
@@ -244,6 +247,8 @@ pub struct Shape {
     pub homes: f64,
     pub density: f64,
     pub class: usize,
+    /// Whether most of its homes are flats.
+    pub tall: bool,
 }
 
 /// A front door on the map, with everything that shares it.
@@ -253,6 +258,8 @@ pub struct Door {
     pub name: String,
     pub homes: usize,
     pub others: usize,
+    /// How many of the homes are flats.
+    pub flats: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -641,16 +648,7 @@ impl Builder {
         let scale = (111_320.0 * middle.to_radians().cos(), 110_640.0);
         let doors = Groups::new(&self.addresses, self.block_ids.ids.len(), |a| a.block);
         let sides = std::mem::take(&mut self.sides);
-        let blocks: Vec<Block> = (0..doors.len() as u32)
-            .map(|id| {
-                let ids = doors.of(id).iter();
-                let doors: Vec<Pt> = ids.map(|&i| self.addresses[i as usize].at()).collect();
-                sides
-                    .get(&id)
-                    .and_then(|sides| official(sides, &doors, scale))
-                    .unwrap_or_else(|| outline(doors.into_iter(), scale))
-            })
-            .collect();
+        let blocks = ground_of(&sides, &doors, &self.addresses, scale);
         let recent = power.iter().map(|p| p.date.clone()).max();
         for (town, power) in power.iter().enumerate() {
             self.connect(town as u32, power, &blocks, scale);
@@ -805,25 +803,101 @@ fn most(all: impl Iterator<Item = u32>) -> Vec<(u32, usize)> {
     seen
 }
 
-/// A block as IBGE drew it, unless its front doors are somewhere else.
-fn official(sides: &[Vec<Pt>], doors: &[Pt], scale: Pt) -> Option<Block> {
-    let flat = |p: &Pt| (p.0 * scale.0, p.1 * scale.1);
-    let sides: Vec<Vec<Pt>> = sides.iter().map(|s| s.iter().map(flat).collect()).collect();
-    let ring = ground::ring(&sides);
-    let area = crate::geo::area(&ring);
-    let mut doors: Vec<Pt> = doors.iter().map(flat).collect();
-    doors.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    doors.dedup();
-    let near = doors.iter().filter(|&&d| ground::distance(&ring, d) < 30.0);
-    if area < 100.0 || near.count() * 10 < doors.len() * 6 {
-        return None;
-    }
-    Some(Block {
-        ring: ring
-            .into_iter()
-            .map(|p| (p.0 / scale.0, p.1 / scale.1))
+/// The ground of every block: as IBGE drew it, with the lots of the ones it left open, unless the
+/// front doors are somewhere else.
+fn ground_of(
+    sides: &HashMap<u32, Vec<Vec<Pt>>>,
+    doors: &Groups,
+    addresses: &[Address],
+    scale: Pt,
+) -> Vec<Block> {
+    use rstar::primitives::{GeomWithData, Rectangle};
+    let flat = |p: Pt| (p.0 * scale.0, p.1 * scale.1);
+    let sides: Vec<Vec<Vec<Pt>>> = (0..doors.len() as u32)
+        .map(|id| {
+            let lines = sides.get(&id).into_iter().flatten();
+            lines
+                .map(|line| line.iter().map(|&p| flat(p)).collect())
+                .collect()
+        })
+        .collect();
+    let drawn: Vec<(Vec<Pt>, bool)> = sides.iter().map(|s| ground::ring(s)).collect();
+    let places: Vec<Vec<Pt>> = (0..doors.len() as u32)
+        .map(|id| {
+            let ids = doors.of(id).iter();
+            let mut at: Vec<Pt> = ids.map(|&i| flat(addresses[i as usize].at())).collect();
+            at.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            at.dedup();
+            at
+        })
+        .collect();
+    // The ones that others do not enter: their sides close, or have most of their doors inside.
+    let whole = drawn.iter().enumerate().filter(|(i, d)| {
+        let within = |p: &&Pt| ground::distance(&d.0, **p) < 3.0;
+        d.1 || places[*i].iter().filter(within).count() * 2 >= places[*i].len()
+    });
+    let whole = rstar::RTree::bulk_load(
+        whole
+            .filter_map(|(i, d)| {
+                let b = bounds(d.0.iter().copied())?;
+                let place = Rectangle::from_corners([b[0], b[1]], [b[2], b[3]]);
+                Some(GeomWithData::new(place, i))
+            })
             .collect(),
-        area_ha: area / 1e4,
+    );
+    let one = |id: usize| {
+        let at = &places[id];
+        let (ring, closed) = &drawn[id];
+        let mut ring = ring.clone();
+        // Of a block that closes, only the houses across its street, well away from it.
+        let out: Vec<Pt> = if *closed {
+            let away = |d: &&Pt| ground::distance(&ring, **d) > 8.0;
+            let out: Vec<Pt> = at.iter().filter(away).copied().collect();
+            if out.len() < 3 { Vec::new() } else { out }
+        } else {
+            at.clone()
+        };
+        if let (false, Some(b)) = (out.is_empty(), bounds(ring.iter().copied())) {
+            let near =
+                rstar::AABB::from_corners([b[0] - 40.0, b[1] - 40.0], [b[2] + 40.0, b[3] + 40.0]);
+            let others: Vec<&[Pt]> = whole
+                .locate_in_envelope_intersecting(near)
+                .filter(|o| o.data != id)
+                .map(|o| drawn[o.data].0.as_slice())
+                .collect();
+            // A door noted across the street, in another block, says nothing of this one.
+            let free = |d: &Pt| others.iter().all(|o| ground::distance(o, *d) > 0.0);
+            let out: Vec<Pt> = out.into_iter().filter(free).collect();
+            if let Some(more) = ground::lots(&ring, &sides[id], &out, &others) {
+                ring = more;
+            }
+        }
+        let area = crate::geo::area(&ring);
+        let near = at.iter().filter(|&&d| ground::distance(&ring, d) < 30.0);
+        if area < 100.0 || near.count() * 10 < at.len() * 6 {
+            let ids = doors.of(id as u32).iter();
+            return outline(ids.map(|&i| addresses[i as usize].at()), scale);
+        }
+        Block {
+            ring: ring
+                .into_iter()
+                .map(|p| (p.0 / scale.0, p.1 / scale.1))
+                .collect(),
+            area_ha: area / 1e4,
+        }
+    };
+    let workers = std::thread::available_parallelism().map_or(4, usize::from);
+    let ids: Vec<usize> = (0..doors.len()).collect();
+    let (one, share) = (&one, ids.len().div_ceil(workers).max(1));
+    std::thread::scope(|scope| {
+        let work = |ids: &[usize]| ids.iter().map(|&id| one(id)).collect::<Vec<_>>();
+        let all: Vec<_> = ids
+            .chunks(share)
+            .map(|ids| scope.spawn(move || work(ids)))
+            .collect();
+        all.into_iter()
+            .flat_map(|w| w.join().expect("the ground of a block"))
+            .collect()
     })
 }
 
@@ -1004,10 +1078,10 @@ impl Homes {
     /// The ground of every neighbourhood, drawn the first time it is needed.
     fn grounds(&self) -> &[Hood] {
         self.grounds.get_or_init(|| {
-            let mut blocks: Vec<Vec<u32>> = vec![Vec::new(); self.hoods.len()];
-            for (block, &hood) in self.block_hoods.iter().enumerate() {
-                if hood != NONE && self.blocks[block].ring.len() > 2 {
-                    blocks[hood as usize].push(block as u32);
+            let mut blocks: Vec<Vec<Vec<Pt>>> = vec![Vec::new(); self.hoods.len()];
+            for block in 0..self.blocks.len() as u32 {
+                for (hood, ring) in self.shares(block) {
+                    blocks[hood as usize].push(ring);
                 }
             }
             let workers = std::thread::available_parallelism().map_or(4, usize::from);
@@ -1036,15 +1110,33 @@ impl Homes {
         })
     }
 
-    fn ground(&self, blocks: &[u32]) -> Hood {
+    /// The ground of a block in metres, parted among the neighbourhoods its homes are in.
+    fn shares(&self, block: u32) -> Vec<(u32, Vec<Pt>)> {
+        let ring = &self.blocks[block as usize].ring;
+        let main = self.block_hoods[block as usize];
+        if main == NONE || ring.len() < 3 {
+            return Vec::new();
+        }
+        let ring: Vec<Pt> = ring.iter().map(|&p| self.flat(p)).collect();
+        let ids = self.by_block.of(block);
+        let all = || ids.iter().map(|&i| &self.addresses[i as usize]);
+        // A few addresses with another name are a slip of the census taker, not a border.
+        let mut hoods = most(all().map(|a| a.hood));
+        hoods.retain(|h| h.0 == main || (h.1 >= 5 && h.1 * 7 >= ids.len()));
+        if hoods.len() < 2 {
+            return vec![(main, ring)];
+        }
+        let doors: Vec<(Pt, u32)> = all()
+            .filter(|a| hoods.iter().any(|h| h.0 == a.hood))
+            .map(|a| (self.flat(a.at()), a.hood))
+            .collect();
+        ground::parted(&ring, &doors)
+    }
+
+    fn ground(&self, blocks: &[Vec<Pt>]) -> Hood {
         let mut rings: Vec<(Vec<Pt>, [f64; 4])> = blocks
             .iter()
-            .filter_map(|&b| {
-                let ring = &self.blocks[b as usize].ring;
-                let ring: Vec<Pt> = ring.iter().map(|&p| self.flat(p)).collect();
-                let around = bounds(ring.iter().copied())?;
-                Some((ring, around))
-            })
+            .filter_map(|ring| Some((ring.clone(), bounds(ring.iter().copied())?)))
             .collect();
         // Blocks far from the others are drawn apart, not to make one coarse drawing of all.
         let mut out: Vec<Vec<Pt>> = Vec::new();
@@ -1110,6 +1202,20 @@ impl Homes {
         ids.retain(|&i| holds(&seen, self.addresses[i as usize].at()));
         ids.truncate(MOST_SPOTS);
         self.doors(ids)
+    }
+
+    /// The apartment buildings of a choice that are in a box, the biggest first.
+    pub fn buildings_of(&self, pick: &Pick, network: &Network, seen: [f64; 4]) -> Vec<Door> {
+        let mut ids = self.chosen(pick, network);
+        ids.retain(|&i| {
+            let a = &self.addresses[i as usize];
+            a.kind == kind::FLAT && holds(&seen, a.at())
+        });
+        let mut doors = self.doors(ids);
+        doors.retain(|d| d.flats >= BUILDING);
+        doors.sort_by_key(|d| std::cmp::Reverse(d.flats));
+        doors.truncate(MOST_BUILDINGS);
+        doors
     }
 
     /// The addresses of a choice, each once.
@@ -1323,12 +1429,14 @@ impl Homes {
             homes: tally.total,
             density,
             class: class_of(density),
+            tall: tally.flats * 2 > tally.homes,
         }
     }
 
     /// Addresses at the same spot, such as the flats of a building, become one door.
     fn doors(&self, ids: Vec<u32>) -> Vec<Door> {
-        let mut at: HashMap<(i32, i32, u32, u32), (usize, usize)> = HashMap::new();
+        type Spot = (i32, i32, u32, u32);
+        let mut at: HashMap<Spot, (usize, usize, usize)> = HashMap::new();
         for id in ids {
             let a = &self.addresses[id as usize];
             if a.kind == kind::NEW {
@@ -1337,6 +1445,7 @@ impl Homes {
             let here = at.entry((a.lon, a.lat, a.street, a.number)).or_default();
             if a.is_home() {
                 here.0 += 1;
+                here.2 += usize::from(a.kind == kind::FLAT);
             } else {
                 here.1 += 1;
             }
@@ -1345,7 +1454,7 @@ impl Homes {
         doors.sort_unstable();
         doors
             .into_iter()
-            .map(|((lon, lat, street, number), (homes, others))| {
+            .map(|((lon, lat, street, number), (homes, others, flats))| {
                 let street = &self.streets[street as usize].0;
                 Door {
                     at: (f64::from(lon) / 1e6, f64::from(lat) / 1e6),
@@ -1355,6 +1464,7 @@ impl Homes {
                     },
                     homes,
                     others,
+                    flats,
                 }
             })
             .collect()
@@ -1894,10 +2004,10 @@ pub(crate) mod tests {
     fn the_map_shows_neighbourhoods_then_blocks() {
         let homes = sample();
         let near = [-44.59, -20.08, -44.56, -20.06];
-        // The second block has as many addresses of each: the first noted wins.
+        // The second block is parted between the two.
         for (by, zoom) in [(By::Hood, 18.0), (By::Block, 12.0)] {
             let far = homes.view(by, near, zoom);
-            assert_eq!((far.by, far.shapes.len()), (By::Hood, 1));
+            assert_eq!((far.by, far.shapes.len()), (By::Hood, 2));
             assert_eq!(far.shapes[0].name, "Centro");
             assert_eq!(far.shapes[0].rings.len(), 1);
         }

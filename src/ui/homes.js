@@ -126,7 +126,7 @@ function homesNear(fit) {
 const homesNearSoon = latest(() => homes.open && homesNear(false));
 
 // ------------------------------------------------------------------ the panel
-const homesCell = (label, value, title = '') => `<div${title ? ` title="${esc(title)}"` : ''}><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
+const homesCell = (label, value, title = '', pic = '') => `<div${title ? ` title="${esc(title)}"` : ''}><span>${pic && icon(pic)}${esc(label)}</span><b>${esc(value)}</b></div>`;
 const homesPer100 = x => x.length_m >= 50 ? x.total / x.length_m * 100 : null;
 function homesPaintNow() {
   const x = homes.tally, all = homes.pick.kind === 'all', {recent, census} = homes.open;
@@ -134,10 +134,10 @@ function homesPaintNow() {
   const main = [], profile = [];
   if (x.length_m !== null) main.push(homesCell(t('homes.per100'), homesPer100(x) === null ? '—' : homesNumber(homesPer100(x)), t('homes.per100_t')));
   else main.push(homesCell(t('homes.density'), x.density === null ? '—' : homesWord(x.density), x.density === null ? '' : t('homes.density_t', {n: homesNumber(x.density)})));
-  if (recent) main.push(homesCell(t('homes.off'), homesNumber(x.off), t('homes.off_t')), homesCell(t('homes.trade'), homesNumber(x.trade), t('homes.trade_t')));
-  profile.push(homesCell(t('homes.houses'), homesNumber(x.houses + x.condos)), homesCell(t('homes.flats'), homesNumber(x.flats)));
+  if (recent) main.push(homesCell(t('homes.off'), homesNumber(x.off), t('homes.off_t')), homesCell(t('homes.trade'), homesNumber(x.trade), t('homes.trade_t'), 'store'));
+  profile.push(homesCell(t('homes.houses'), homesNumber(x.houses + x.condos), '', 'house'), homesCell(t('homes.flats'), homesNumber(x.flats), '', 'building'));
   if (census) profile.push(homesCell(t('homes.people'), homesNumber(x.people), t('homes.people_t')), homesCell(t('homes.income'), x.income === null ? '—' : 'R$ ' + homesNumber(x.income), t('homes.income_t')));
-  profile.push(homesCell(t('homes.shops'), homesNumber(x.shops)), homesCell(t('homes.sites'), homesNumber(x.sites)));
+  profile.push(homesCell(t('homes.shops'), homesNumber(x.shops), '', 'store'), homesCell(t('homes.sites'), homesNumber(x.sites)));
   const open = homes.profile ?? (!recent && innerHeight > 800);
   $('#homes-now').innerHTML = `<div class="what" title="${esc(homes.name)}">${esc(all ? t('homes.all') : homes.name || t('homes.no_name'))}</div>
     <div class="big"><b>${homesNumber(x.total)}</b><span class="muted">${esc(t('homes.homes'))}</span></div>
@@ -265,10 +265,10 @@ function homesWire() {
   homesWired = true;
   const m = homesView.map;
   m.createPane('band').style.zIndex = 390;
-  ['shapes', 'band', 'marks', 'file', 'doors', 'tags', 'area'].forEach(name => { homesLayers[name] = L.layerGroup().addTo(m); });
+  ['shapes', 'band', 'marks', 'file', 'doors', 'buildings', 'tags', 'area'].forEach(name => { homesLayers[name] = L.layerGroup().addTo(m); });
   m.on('moveend', homesLook);
   m.on('zoomend', () => homes.open && homesBand());
-  m.on('zoomstart', () => homesLayers.tags.clearLayers());
+  m.on('zoomstart', () => ['tags', 'buildings', 'doors'].forEach(k => homesLayers[k].clearLayers()));
   m.on('click', e => {
     if (homes.drawing) return homesCorner(e.latlng);
     if (homes.open && homes.tab === 'street' && !homesView.measuring) homesAt('street', e.latlng, e.originalEvent.ctrlKey || e.originalEvent.metaKey);
@@ -318,9 +318,9 @@ function homesPaintShape({s, shape}) {
 function homesPaintMap() {
   if (!homesWired) return;
   (homes.shown || []).forEach(homesPaintShape);
-  homesFront(); homesTags();
+  homesFront(); homesTags(); homesBuildings();
 }
-const homesFront = () => ['file', 'marks', 'doors'].forEach(k => homesLayers[k].eachLayer(x => x.bringToFront && x.bringToFront()));
+const homesFront = () => ['file', 'marks'].forEach(k => homesLayers[k].eachLayer(x => x.bringToFront && x.bringToFront()));
 // Names over the neighbourhoods and numbers over the blocks, the biggest first, none over another.
 function homesTags() {
   const m = homesView.map, layer = homesLayers.tags, taken = [], all = homes.pick.kind === 'all', hoods = homes.view === 'hood';
@@ -331,14 +331,15 @@ function homesTags() {
   [...homes.shown || []].filter(({s}) => all || homesIsOn(s)).sort((a, b) => b.s.homes - a.s.homes).forEach(({s, shape}) => {
     const at = homesPoint(s.at), p = m.latLngToContainerPoint(at), name = s.name || t('homes.no_name');
     if (!seen.contains(at) || !Math.round(s.homes)) return;
-    const w = hoods ? Math.max(48, name.length * 7.2 + 16) : 26, h = hoods ? 38 : 18, box = [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2];
+    const w = hoods ? Math.max(62, name.length * 7.2 + 16) : 40, h = hoods ? 38 : 18, box = [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2];
     if (taken.some(q => box[0] < q[2] && box[2] > q[0] && box[1] < q[3] && box[3] > q[1])) return;
     // A name much wider than its place would seem to be of the neighbour.
     const b = shape.getBounds(), wide = m.latLngToContainerPoint(b.getNorthEast()).x - m.latLngToContainerPoint(b.getSouthWest()).x;
     if (all && w > wide * (hoods ? 1.5 : 1)) return;
     taken.push(box);
-    const html = hoods ? `<div class="homes-tag ${all ? '' : 'on'}">${esc(name)}<small>${homesNumber(s.homes)}</small></div>` : `<div class="homes-tag ${all ? 'n' : 'on'}">${homesNumber(s.homes)}</div>`;
-    layer.addLayer(L.marker(at, {icon: L.divIcon({className: '', iconSize: [0, 0], html}), interactive: false, keyboard: false}));
+    const n = icon(s.tall ? 'building' : 'house') + homesNumber(s.homes);
+    const html = hoods ? `<div class="homes-tag ${all ? '' : 'on'}">${esc(name)}<small>${n}</small></div>` : `<div class="homes-tag ${all ? 'n' : 'on'}">${n}</div>`;
+    layer.addLayer(L.marker(at, {icon: L.divIcon({className: '', iconSize: [0, 0], html}), interactive: false, keyboard: false, zIndexOffset: 5000}));
   });
 }
 function homesMark() {
@@ -359,17 +360,39 @@ function homesBand() {
   const at = m.getCenter(), side = m.latLngToContainerPoint(at).distanceTo(m.latLngToContainerPoint([at.lat, at.lng + .01])), metres = m.distance(at, [at.lat, at.lng + .01]);
   layer.addLayer(L.polyline(lines.map(l => l.map(homesPoint)), {pane: 'band', color: '#1d4ed8', opacity: .3, weight: Math.max(2, 2 * homes.reach * side / metres), interactive: false, lineCap: 'round', lineJoin: 'round'}));
 }
-// Every address of what is chosen, only when asked for.
+const homesPin = (at, kind, size) => L.marker(at, {icon: L.divIcon({className: '', iconSize: [size, size], html: `<div class="homes-pin ${kind}" style="--s:${size}px">${icon(kind)}</div>`}), keyboard: false, bubblingMouseEvents: true});
+const homesSeen = async more => {
+  const b = homesView.map.getBounds(), {open, turn} = homes;
+  const j = await api('homes/doors', {pick: homes.pick, box: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], ...more}).catch(() => null);
+  return j && open === homes.open && turn === homes.turn ? j.doors : null;
+};
+// The apartment buildings where they stand, bigger the more flats they have.
+const homesBuildings = latest(async () => {
+  const layer = homesLayers.buildings, m = homesView.map;
+  if (!homes.open || m.getZoom() < 16) return layer.clearLayers();
+  const doors = await homesSeen({buildings: true}), taken = [];
+  if (!doors) return;
+  layer.clearLayers();
+  // From far, over the whole city, only the bigger ones.
+  const least = homes.pick.kind !== 'all' || m.getZoom() >= 18 ? 4 : m.getZoom() === 17 ? 8 : 20;
+  doors.filter(d => d.flats >= least).forEach(d => {
+    const size = d.flats >= 40 ? 30 : d.flats >= 12 ? 24 : 18, at = homesPoint(d.at), p = m.latLngToContainerPoint(at);
+    if (taken.some(q => Math.max(Math.abs(q.x - p.x), Math.abs(q.y - p.y)) < (q.size + size) / 2)) return; // the bigger one stays
+    taken.push({x: p.x, y: p.y, size});
+    layer.addLayer(homesPin(at, 'building', size).bindTooltip(`<b>${esc(t('homes.building'))}</b><br>${esc(d.name)}<br>${esc(t('homes.building_tip', {n: homesNumber(d.flats)}))}`));
+  });
+});
+// Every address of what is chosen, only when asked for: a house, a building or a shop.
 const homesEach = latest(async () => {
   const layer = homesLayers.doors;
   if (!homesWired || !homes.open) return;
-  const m = homesView.map, near = m.getZoom() >= 16;
+  const m = homesView.map, near = m.getZoom() >= 17;
   if (homesView.hint && !homes.drawing) homesView.setHint(homes.each && !near ? t('homes.each_zoom') : '');
   if (!homes.each || !near) return layer.clearLayers();
-  const b = m.getBounds(), turn = homes.turn, j = await api('homes/doors', {pick: homes.pick, box: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]}).catch(() => null);
-  if (!j || turn !== homes.turn || !homes.each) return;
+  const doors = await homesSeen(), size = m.getZoom() >= 18 ? 18 : 14;
+  if (!doors || !homes.each) return;
   layer.clearLayers();
-  j.doors.forEach(d => layer.addLayer(L.circleMarker(homesPoint(d.at), {renderer: homesView.canvas, radius: d.homes > 1 ? 6 : 4, color: '#14161d', weight: 1, fillColor: d.homes ? '#fff' : '#38bdf8', fillOpacity: 1})
+  doors.filter(d => d.flats < 4).forEach(d => layer.addLayer(homesPin(homesPoint(d.at), d.homes ? 'house' : 'store', size)
     .bindTooltip(`<b>${esc(d.name)}</b><br>${[d.homes && t('homes.door_tip', {h: d.homes}), d.others && t('homes.door_other', {n: d.others})].filter(Boolean).map(esc).join(' · ')}`)));
 });
 $('#homes-each').onclick = () => {
@@ -388,7 +411,7 @@ function homesPaintLegend() {
   const {classes} = homes.open, far = homesBy() === 'block' && homes.view === 'hood';
   $('#homes-legend').innerHTML = `<b>${esc(t('homes.legend'))}</b>` + classes.map((c, i) => `<div><i style="--c:${c.color}"></i><span>${esc(t('homes.class_' + i))}</span><span>${classes[i + 1] ? `${c.from}–${classes[i + 1].from}` : `${c.from}+`}</span></div>`).join('')
     + `<small>${esc(t('homes.legend_s'))}</small>`
-    + (homes.each ? `<div style="margin-top:6px"><i class="dot" style="--c:#fff"></i><span>${esc(t('homes.dot_home'))}</span></div><div><i class="dot" style="--c:#38bdf8"></i><span>${esc(t('homes.dot_other'))}</span></div>` : '')
+    + `<hr>` + [['house', 'dot_home'], ['building', 'building'], ...(homes.each ? [['store', 'dot_other']] : [])].map(([k, text]) => `<div><span class="homes-pin ${k}" style="--s:20px">${icon(k)}</span><span>${esc(t('homes.' + text))}</span></div>`).join('')
     + `<small>${esc(t(far ? 'homes.legend_far' : 'homes.legend_' + homesBy()))}</small>`;
 }
 

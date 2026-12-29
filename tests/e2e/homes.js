@@ -98,10 +98,11 @@ write(`cities/${CODE}.json`, JSON.stringify({...town, outline: [[[w, s], [e, s],
   const spot = async (x, y) => { const p = await page.evaluate(([lon, lat]) => { const q = homesView.map.latLngToContainerPoint([lat, lon]), r = homesView.el.getBoundingClientRect(); return [q.x + r.x, q.y + r.y]; }, at(x, y)); return p; };
   await page.click('#homes-tabs [data-tab=block]');
   await until('the blocks as IBGE drew them, with their homes', () => page.evaluate(() => homes.view === 'block' && homes.shown.length === 12 && homes.shown.every(({s}) => s.rings[0].length === 4) && document.querySelectorAll('.homes-tag.n').length > 5));
+  await until('the building is drawn where it stands', () => page.evaluate(() => homesLayers.buildings.getLayers().length === 1 && document.querySelectorAll('.leaflet-marker-pane .homes-pin.building').length === 1));
   await page.mouse.click(...await spot(250, 150));
   await until('a click on the map counts the block', async () => await big() === '40');
   await page.click('#homes-each');
-  await until('its addresses, and no others, when asked for', () => page.evaluate(() => homesLayers.doors.getLayers().length === 41));
+  await until('its addresses, and no others, when asked for', () => page.evaluate(() => homesLayers.doors.getLayers().length === 41 && homesLayers.buildings.getLayers().length === 0 && document.querySelectorAll('.leaflet-marker-pane .homes-pin.house').length === 40 && document.querySelectorAll('.leaflet-marker-pane .homes-pin.store').length === 1));
   await shot('block');
   await page.click('#homes-each');
   await page.click('#homes-tabs [data-tab=street]'); await page.waitForTimeout(700);
