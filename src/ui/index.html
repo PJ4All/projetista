@@ -469,14 +469,15 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
 .tool-strip .sep{width:1px;height:20px;background:var(--line-2);margin:0 4px}
 .tool-strip .flip svg{transform:scaleX(-1)}
 .tool-strip .spin{margin:0 8px 0 4px;color:var(--acc)}
+#homes .map-search{top:66px}
 #poles .leaflet-top.leaflet-right{top:0}
-#poles-start.loading .drop,#poles-start.loading #poles-last,#poles-start.loading .lately{opacity:.5;pointer-events:none}
+#homes-start.loading .drop,#homes-start.loading .find-town,#homes-start.loading .lately,#poles-start.loading .drop,#poles-start.loading #poles-last,#poles-start.loading .lately{opacity:.5;pointer-events:none}
 .continue{all:unset;box-sizing:border-box;width:100%;display:flex;gap:12px;align-items:center;margin-top:10px;padding:10px 14px;border-radius:12px;cursor:pointer;color:var(--muted)}
 .continue:hover{background:var(--fill)}
 .continue b{display:block;font-size:13px;font-weight:600;color:var(--text)}
 .continue small{font-size:12px}
-#poles .panel:has(#poles-work:not([hidden])){height:calc(100% - 2 * var(--gap));overflow:hidden;display:flex}
-#poles-work{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
+#homes .panel:has(#homes-work:not([hidden])),#poles .panel:has(#poles-work:not([hidden])){height:calc(100% - 2 * var(--gap));overflow:hidden;display:flex}
+#homes-work,#poles-work{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
 .work-head{display:flex;align-items:center;gap:2px;padding:12px 10px 4px calc(var(--px) - 8px)}
 .work-head input{flex:1;min-width:0;background:none;border-color:transparent;font-size:16px;font-weight:650;letter-spacing:-.015em;padding:0 8px;text-overflow:ellipsis}
 .work-head .iconbtn{width:34px;height:34px}
@@ -662,8 +663,56 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
   .map-search,.split.collapsed .map-search{left:56px}
   .cols{grid-template-columns:1fr}
   .tool-strip{left:10px!important;top:auto;bottom:20px}
-  #poles .panel:has(#poles-work:not([hidden])),#project .panel:has(#project-work:not([hidden])){height:70vh}
+  #homes .panel:has(#homes-work:not([hidden])),#poles .panel:has(#poles-work:not([hidden])),#project .panel:has(#project-work:not([hidden])){height:70vh}
 }
+/* ---------- counting homes */
+.find-town{position:relative}
+.or{display:flex;align-items:center;gap:10px;margin:14px 0;color:var(--muted);font-size:12px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.work-head h1{flex:1;min-width:0;margin:0;padding:0 8px;font-size:16px;font-weight:650;letter-spacing:-.015em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.homes-now{margin:2px var(--px) 0;flex:0 0 auto}
+.homes-now .big{display:flex;align-items:baseline;gap:8px;margin-top:2px}
+.homes-now .big b{font-size:28px;line-height:1.15;font-weight:680;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.homes-now .big .link{margin-left:auto}
+.homes-now .what{font-size:12.5px;font-weight:600;color:var(--acc-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.homes-now .cb{margin-top:8px}
+.homes-now .cb b{white-space:nowrap}
+.homes-row{display:flex;align-items:center;border-radius:10px;padding-left:6px}
+.homes-row:hover{background:var(--fill)}
+.homes-row.on{background:var(--acc-soft)}
+.homes-row input{width:16px;height:16px;margin:4px;flex:0 0 16px;accent-color:var(--acc)}
+.homes-row button{all:unset;flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:6px 10px;cursor:pointer;border-radius:10px}
+.homes-row button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.homes-row .nm small{display:block;font-weight:400;font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.homes-row .n{text-align:right;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.homes-row .n small{display:block;font-weight:400;font-size:11.5px;color:var(--muted)}
+.homes-tools{display:flex;gap:8px}.homes-tools input{flex:1;min-width:0}.homes-tools select{flex:0 0 128px;width:128px}
+.homes-files{display:flex;gap:8px;margin-top:10px}.homes-files .btn{flex:1;padding:0 8px}
+#homes-legend{position:absolute;right:0;top:0;z-index:800;width:auto;padding:12px 14px}
+#homes-legend b{display:block;font-size:12.5px;margin-bottom:6px}
+#homes-legend div{display:flex;align-items:center;gap:8px;font-size:12px;line-height:1.75}
+#homes-legend i~span+span{margin-left:auto;padding-left:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+#homes-legend i,.homes-row i{width:14px;height:14px;border-radius:4px;background:var(--c);box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
+#homes-legend .homes-pin{margin:2px 0}#homes-legend hr{border:0;border-top:1px solid var(--line);margin:8px 0 6px}
+#homes-legend small{display:block;color:var(--muted);font-size:11.5px;margin-top:6px;max-width:190px;line-height:1.4}
+.homes-row i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
+.homes-now .cap{font-size:12px;color:var(--muted)}
+.homes-now details{margin-top:8px}.homes-now summary{font-size:12.5px;font-weight:600;cursor:pointer;color:var(--muted);padding:3px 0}
+.homes-newer{flex:0 0 auto;margin:10px var(--px) 0;padding:10px 12px;border-radius:12px;background:var(--acc-soft);font-size:12.5px;line-height:1.45}
+.homes-newer .btn{margin-top:8px}.homes-newer .pbar{margin-top:8px}
+/* In a low window the whole count scrolls, over the buttons that stay at the bottom. */
+#homes-work{overflow:hidden auto}
+#homes-tab-list{flex:1 0 260px;min-height:0}#homes-tab-near:not([hidden]){flex:1 0 auto}
+#homes-work .work-foot{position:sticky;bottom:0;z-index:2;background:var(--solid)}
+@media (max-width:1250px){#homes-legend{top:52px}}
+.homes-tag{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;text-align:center;font:600 12px/1.25 var(--sans,inherit);color:#14161d;background:rgba(255,255,255,.92);border-radius:8px;padding:3px 8px;box-shadow:0 1px 4px rgba(0,0,0,.35);pointer-events:none}
+.homes-tag small{display:block;font-weight:500;font-size:11px;color:#4b5563}
+.homes-tag .i{width:13px;height:13px;margin-right:3px;vertical-align:-2px}.homes-tag.n .i{filter:drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1px #000)}
+.homes-now .cb span .i,#homes-legend .homes-pin .i{flex:0 0 auto}.homes-now .cb span .i{width:13px;height:13px;margin-right:4px;vertical-align:-2px}
+.homes-pin{width:var(--s);height:var(--s);box-sizing:border-box;display:grid;place-items:center;border-radius:28%;background:#fff;color:#14161d;box-shadow:0 0 0 1px rgba(0,0,0,.55),0 1px 3px rgba(0,0,0,.4)}
+.homes-pin .i{width:72%;height:72%;margin:0}.homes-pin.building{background:#1d4ed8;color:#fff;box-shadow:0 0 0 1.5px #fff,0 1px 4px rgba(0,0,0,.6)}.homes-pin.store{background:#0e7490;color:#fff}
+.homes-tag.n{background:none;box-shadow:none;padding:0;color:#fff;font-size:13px;text-shadow:0 0 3px #000,0 0 3px #000,0 1px 2px #000}
+.homes-tag.on{background:#1d4ed8;color:#fff}.homes-tag.on small{color:#dbeafe}
 /* ---------- many files, company, reading aids */
 .batch{list-style:none;margin:10px 0 0;padding:0;max-height:320px;overflow:auto}
 .batch:empty{display:none}
@@ -725,6 +774,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
     <button data-t="map" data-i18n-title="nav.map" title="Rules Mapper"><i data-icon="list-filter"></i><span data-i18n="nav.map_s">Rules</span></button>
     <button data-t="poles" data-i18n-title="nav.poles" title="Poles"><i data-icon="map-pin"></i><span data-i18n="nav.poles_s">Poles</span></button>
     <button data-t="project" data-i18n-title="nav.project" title="Project"><i data-icon="git-fork"></i><span data-i18n="nav.project_s">Project</span></button>
+    <button data-t="homes" data-i18n-title="nav.homes" title="Count homes"><i data-icon="house"></i><span data-i18n="nav.homes_s">Homes</span></button>
     <button data-t="dxf" data-i18n-title="nav.dxf" title="KMZ → DXF"><i data-icon="file-up"></i><span data-i18n="nav.dxf_s">DXF</span></button>
     <button data-t="sheet" data-i18n-title="nav.sheet" title="Drawing sheet in PDF"><i data-icon="ruler"></i><span data-i18n="nav.sheet_s">Sheet</span></button>
     <button data-t="batch" data-i18n-title="nav.batch" title="Convert many files"><i data-icon="layers"></i><span data-i18n="nav.batch_s">Batch</span></button>
@@ -1049,6 +1099,77 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
 </section>
 
 <!-- ================= PRESENTATIONS ================= -->
+<section class="screen split" id="homes">
+  <div class="map" id="homes-map"></div>
+  <div class="legend-box" id="homes-legend" hidden></div>
+  <div class="tool-strip" id="homes-tools" role="toolbar" hidden>
+    <button type="button" data-tool="area" id="homes-draw" aria-pressed="false" data-i18n-title="homes.draw_t"><i data-icon="pentagon"></i><span data-i18n="homes.draw">Draw an area</span></button>
+    <button type="button" id="homes-clear" data-i18n-title="homes.clear_t"><i data-icon="rotate-ccw"></i><span data-i18n="homes.clear">Whole city</span></button>
+    <button type="button" id="homes-each" aria-pressed="false" data-i18n-title="homes.each_t"><i data-icon="map-pin"></i><span data-i18n="homes.each">Addresses</span></button>
+    <span class="spin" id="homes-busy" hidden></span>
+  </div>
+  <div class="panel glass">
+    <div id="homes-start">
+      <div class="panel-head">
+        <span class="badge"><i data-icon="house"></i></span>
+        <div><h1 data-i18n="homes.title">Count homes</h1>
+        <p data-i18n="homes.sub"></p></div>
+      </div>
+      <div class="sec">
+        <div class="find-town"><label class="f" for="homes-town" data-i18n="homes.town">City</label>
+          <input type="text" id="homes-town" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="homes-towns" aria-autocomplete="list" data-i18n-ph="homes.town_ph">
+          <div class="ac-list" id="homes-towns" role="listbox" data-i18n-aria="homes.town"></div></div>
+        <div class="lately" id="homes-recent"></div>
+        <div class="or" data-i18n="homes.or">or</div>
+        <div class="drop" role="button" tabindex="0" data-accept=".kmz,.kml" id="homes-drop"></div>
+        <p class="muted" data-i18n="homes.file_s"></p>
+        <div class="pbar" id="homes-progress" hidden>
+          <div class="pbar-label"><span id="homes-progress-text"></span><b id="homes-progress-pct"></b></div>
+          <div class="pbar-track"><div class="pbar-fill" id="homes-progress-fill"></div></div>
+        </div>
+        <div id="homes-status" role="status"></div>
+      </div>
+    </div>
+    <div id="homes-work" hidden>
+      <div class="work-head">
+        <h1 id="homes-name"></h1>
+        <button class="iconbtn" id="homes-new" data-i18n-title="homes.other"><i data-icon="folder-open"></i></button>
+      </div>
+      <div class="homes-now" id="homes-now" aria-live="polite"></div>
+      <div class="homes-newer" id="homes-newer" hidden></div>
+      <div class="tabs" id="homes-tabs" role="tablist">
+        <button type="button" role="tab" id="homes-by-hood" aria-controls="homes-tab-list" data-tab="hood" data-i18n="homes.hoods">Neighbourhoods</button>
+        <button type="button" role="tab" id="homes-by-street" aria-controls="homes-tab-list" data-tab="street" data-i18n="homes.streets">Streets</button>
+        <button type="button" role="tab" id="homes-by-block" aria-controls="homes-tab-list" data-tab="block" data-i18n="homes.blocks">Blocks</button>
+        <button type="button" role="tab" data-tab="near" data-i18n="homes.network">Network</button>
+      </div>
+      <div class="tab" id="homes-tab-list" role="tabpanel" aria-labelledby="homes-by-hood">
+        <div class="homes-tools"><input type="text" id="homes-find" data-i18n-ph="homes.find" data-i18n-title="homes.find">
+          <select id="homes-sort" data-i18n-title="homes.sort"><option value="" data-i18n="homes.sort_homes">Most homes</option><option value="dense" data-i18n="homes.sort_dense">Densest</option></select></div>
+        <div class="bulk"><span id="homes-total"></span><button type="button" class="link" id="homes-sum" data-i18n="homes.sum" hidden></button></div>
+        <div id="homes-list" class="scroll"></div>
+      </div>
+      <div class="tab" id="homes-tab-near" hidden>
+        <p class="muted" data-i18n="homes.near_s"></p>
+        <div id="homes-near" hidden>
+          <label class="f" for="homes-reach" data-i18n="homes.reach">Metres to each side of the cable</label>
+          <div class="row"><input type="range" id="homes-reach-range" min="10" max="300" step="5" data-i18n-aria="homes.reach"><input type="number" id="homes-reach" min="1" max="2000" step="5" style="flex:0 0 84px"></div>
+          <div class="cb" id="homes-near-stats"></div>
+        </div>
+        <button type="button" class="btn sec block" id="homes-net"><i data-icon="route"></i><span data-i18n="homes.net_open">Open the network’s KMZ</span></button>
+      </div>
+      <div class="work-foot">
+        <label class="check" style="margin:0"><input type="checkbox" id="homes-doors"><span data-i18n="homes.doors">One point for each address in the KMZ</span></label>
+        <div class="homes-files"><button class="btn" id="homes-xlsx"><i data-icon="file-spreadsheet"></i><span data-i18n="homes.xlsx">Excel</span></button>
+          <button class="btn sec" id="homes-kmz"><i data-icon="download"></i><span data-i18n="homes.kmz">KMZ</span></button></div>
+        <div class="result" id="homes-res"></div>
+        <p class="muted" style="margin:8px 0 0" data-i18n="homes.source"></p>
+      </div>
+    </div>
+  </div>
+  <button class="panel-toggle glass" aria-expanded="true" data-i18n-title="common.toggle_panel" title="Show or hide the panel"><i data-icon="chevron-left"></i></button>
+</section>
+
 <section class="screen page" id="ppt">
   <div class="page-inner">
     <div class="page-head">
@@ -1369,6 +1490,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
 <script src="/budget.js"></script>
 <script src="/office.js"></script>
 <script src="/routes.js"></script>
+<script src="/homes.js"></script>
 <script src="/poles.js"></script>
 </body>
 </html>

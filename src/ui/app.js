@@ -234,7 +234,7 @@ function routeFiles(list) {
 function routeFile(f) {
   if (!f) return;
   const ext = f.name.split('.').pop().toLowerCase();
-  const kmz = current() === 'map' ? ['map', 'map-drop'] : current() === 'poles' ? ['poles', 'poles-cables'] : current() === 'project' ? ['project', 'project-drop'] : ['edit', 'edit-drop'];
+  const kmz = current() === 'map' ? ['map', 'map-drop'] : current() === 'poles' ? ['poles', 'poles-cables'] : current() === 'project' ? ['project', 'project-drop'] : current() === 'homes' ? ['homes', 'homes-drop'] : ['edit', 'edit-drop'];
   // The screens that take a drawing or a KMZ alike keep it.
   if (OUTPUTS.includes(current()) && BATCH_TYPES.includes(ext)) return zones[current() + '-file'].use(f);
   const table = current() === 'ppt' ? ['ppt', 'ppt-data'] : ['tools', 'pt-drop'];
@@ -1685,8 +1685,8 @@ $$('[role=tablist] [role=tab]').forEach(tab => {
   tab.id = tab.id || panel.id + '-t'; tab.setAttribute('aria-controls', panel.id);
   panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', tab.id);
 });
-const OPENS = {dxf: 'dxf-file', sheet: 'sheet-file', batch: 'batch-drop', company: 'company-import', cad: 'cad-drop', edit: 'edit-drop', map: 'map-drop', poles: 'poles-cables', project: 'project-drop', ppt: 'ppt-template'};
-const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go', poles: '#poles-save', project: '#project-save', dxf: '#dxf-go', sheet: '#sheet-go', batch: '#batch-go', company: '#company-save'};
+const OPENS = {dxf: 'dxf-file', sheet: 'sheet-file', batch: 'batch-drop', company: 'company-import', cad: 'cad-drop', edit: 'edit-drop', map: 'map-drop', poles: 'poles-cables', project: 'project-drop', homes: 'homes-drop', ppt: 'ppt-template'};
+const SAVES = {edit: '#edit-go', map: '#map-go', ppt: '#ppt-go', poles: '#poles-save', project: '#project-save', homes: '#homes-xlsx', dxf: '#dxf-go', sheet: '#sheet-go', batch: '#batch-go', company: '#company-save'};
 $$('[data-open]').forEach(b => b.onclick = () => document.getElementById(b.dataset.open).click());
 document.addEventListener('keydown', e => {
   if (settingsOpen() || e.altKey) return;

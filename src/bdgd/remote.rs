@@ -134,6 +134,170 @@ pub fn item_url(id: &str) -> String {
     format!("{ITEM_URL}/{id}/data")
 }
 
+/// The tables of a published geodatabase, read without downloading the rest of it.
+pub struct Tables {
+    url: String,
+    archive: zip::ZipArchive<RangeReader>,
+    /// The folder of the geodatabase inside the zip.
+    folder: String,
+    catalog: Vec<u8>,
+    catalog_index: Vec<u8>,
+}
+
+impl Tables {
+    pub fn open(item: &Item) -> Result<Self> {
+        const CATALOG: &str = "a00000001.gdbtable";
+        let url = item_url(&item.id);
+        let mut archive = zip::ZipArchive::new(RangeReader::open(&url)?)
+            .context("BDGD_FORMAT: the BDGD file is not a zip")?;
+        // The geodatabase is a folder inside the zip; its catalog is table 1.
+        let path = archive
+            .file_names()
+            .filter_map(Result::ok)
+            .find(|name| name.ends_with(&format!("/{CATALOG}")))
+            .map(|name| name.to_string())
+            .context("BDGD_FORMAT: the BDGD has no geodatabase catalog")?;
+        let catalog = super::read_entry(&mut archive, &path)?;
+        let catalog_index = super::read_entry(&mut archive, &path.replace("table", "tablx"))?;
+        Ok(Self {
+            url,
+            archive,
+            folder: path.trim_end_matches(CATALOG).to_string(),
+            catalog,
+            catalog_index,
+        })
+    }
+
+    /// Where a table is in the zip, with one of its two endings.
+    pub fn path(&self, table: &str, ending: &str) -> Result<String> {
+        let id = super::gdb::find_table(&self.catalog, &self.catalog_index, table)?
+            .with_context(|| format!("BDGD_FORMAT: the BDGD has no {table} table"))?;
+        Ok(format!("{}a{id:08x}.{ending}", self.folder))
+    }
+
+    /// Bytes to download for a table.
+    pub fn size(&mut self, table: &str) -> Result<u64> {
+        let mut bytes = 0;
+        for ending in ["gdbtable", "gdbtablx"] {
+            let path = self.path(table, ending)?;
+            bytes += self.archive.by_name(&path)?.compressed_size();
+        }
+        Ok(bytes)
+    }
+
+    /// Bytes of a file of a table once it is unpacked.
+    pub fn unpacked(&mut self, table: &str, ending: &str) -> Result<u64> {
+        let path = self.path(table, ending)?;
+        Ok(self.archive.by_name(&path)?.size())
+    }
+
+    pub fn whole(&mut self, table: &str, ending: &str) -> Result<Vec<u8>> {
+        let path = self.path(table, ending)?;
+        super::read_entry(&mut self.archive, &path)
+    }
+
+    /// The rows of a table, unpacked as they come.
+    pub fn stream(&mut self, table: &str) -> Result<Box<dyn Read>> {
+        let path = self.path(table, "gdbtable")?;
+        let entry = self.archive.by_name(&path)?;
+        let start = entry
+            .data_start()
+            .context("BDGD_FORMAT: the table has no start")?;
+        let raw = Ahead::new(&self.url, start, entry.compressed_size());
+        Ok(match entry.compression() {
+            zip::CompressionMethod::Stored => Box::new(raw),
+            zip::CompressionMethod::Deflated => Box::new(flate2::read::DeflateDecoder::new(raw)),
+            other => bail!("BDGD_FORMAT: the table is packed with {other}"),
+        })
+    }
+}
+
+/// Requests at the same time while a big table is read from start to end.
+const AHEAD: usize = 8;
+
+type Piece = std::thread::JoinHandle<io::Result<Vec<u8>>>;
+
+/// A stretch of a file over HTTP, read once from start to end. The next pieces are asked for before
+/// they are needed, several at a time: a single request is held back by the server.
+pub struct Ahead {
+    url: String,
+    agent: ureq::Agent,
+    /// Where the next request starts, and where the stretch ends.
+    next: u64,
+    end: u64,
+    coming: std::collections::VecDeque<Piece>,
+    piece: io::Cursor<Vec<u8>>,
+}
+
+impl Ahead {
+    pub fn new(url: &str, start: u64, len: u64) -> Self {
+        Self {
+            url: url.to_string(),
+            agent: agent(),
+            next: start,
+            end: start + len,
+            coming: Default::default(),
+            piece: Default::default(),
+        }
+    }
+
+    fn ask(&mut self) {
+        while self.coming.len() < AHEAD && self.next < self.end {
+            let (start, end) = (self.next, (self.next + CHUNK).min(self.end));
+            let (url, agent) = (self.url.clone(), self.agent.clone());
+            self.next = end;
+            self.coming
+                .push_back(std::thread::spawn(move || piece(&agent, &url, start, end)));
+        }
+    }
+}
+
+/// The bytes from `start` to before `end`, asked for again when the connection fails.
+fn piece(agent: &ureq::Agent, url: &str, start: u64, end: u64) -> io::Result<Vec<u8>> {
+    let mut last = io::Error::other("no answer");
+    for wait in [0, 1, 4] {
+        std::thread::sleep(Duration::from_secs(wait));
+        let request = agent
+            .get(url)
+            .set("Range", &format!("bytes={start}-{}", end - 1));
+        let mut bytes = Vec::with_capacity((end - start) as usize);
+        let read = request.call().map_err(io::Error::other).and_then(|answer| {
+            answer
+                .into_reader()
+                .take(end - start)
+                .read_to_end(&mut bytes)
+        });
+        match read {
+            Ok(_) if bytes.len() as u64 == end - start => return Ok(bytes),
+            Ok(_) => {
+                last = io::Error::new(io::ErrorKind::UnexpectedEof, "the answer was cut short")
+            }
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+impl Read for Ahead {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let n = self.piece.read(out)?;
+            if n > 0 || out.is_empty() {
+                return Ok(n);
+            }
+            self.ask();
+            let Some(coming) = self.coming.pop_front() else {
+                return Ok(0);
+            };
+            let bytes = coming
+                .join()
+                .map_err(|_| io::Error::other("a download stopped"))??;
+            self.piece = io::Cursor::new(bytes);
+            self.ask();
+        }
+    }
+}
+
 /// A file read over HTTP, a piece at a time, with the `Range` header. It is enough for the zip
 /// reader, which seeks to the end of the file for the list of entries and then to each entry.
 pub struct RangeReader {

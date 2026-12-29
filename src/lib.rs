@@ -14,6 +14,7 @@ pub mod dwg;
 pub mod dxf_out;
 pub mod geo;
 pub mod georef;
+pub mod homes;
 pub mod kml;
 pub mod kmz;
 pub mod locate;

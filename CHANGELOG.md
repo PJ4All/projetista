@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.0
+
+### Added
+- **Homes**, a new section in the menu: how many homes there are, and how close together, for any city in Brazil.
+  - By **neighbourhood, street or block**, adding up as many as you like; in any **area drawn on the map**, counted while you draw; and **along a network**: open its KMZ and see the homes within reach of the cable, and the homes per km. A KMZ with areas counts the homes inside them.
+  - The map follows the list: neighbourhoods with their name and one outline, streets, or the blocks as IBGE drew them, with the homes of each written on it. What is chosen stands out and the rest fades. Apartment buildings are drawn where they stand, bigger the more flats they have; the other addresses, as a house or a shop, appear only when asked for.
+  - **The newest count there is**: the homes with the power on, from the register the electricity distributors hand to ANEEL every year (now December 2025), with the ones that are off and the active businesses. It is a big file, fetched once for each distributor when you ask for it.
+  - From the 2022 Census: houses, flats, shops, buildings under construction, and an estimate of the people and of the income.
+  - To **Excel** (summary, neighbourhoods, streets and blocks) and to **KMZ** (blocks by concentration and, if you want, one point for each address).
+
+### Changed
+- The poles of a new distributor download several times faster.
+
 ## 0.10.0
 
 ### Added

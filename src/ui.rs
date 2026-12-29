@@ -22,6 +22,7 @@ const OFFICE_JS: &str = include_str!("ui/office.js");
 const BUDGET_JS: &str = include_str!("ui/budget.js");
 const ROUTES_JS: &str = include_str!("ui/routes.js");
 const POLES_JS: &str = include_str!("ui/poles.js");
+const HOMES_JS: &str = include_str!("ui/homes.js");
 const I18N_JS: &str = include_str!("ui/i18n.js");
 const ICONS_JS: &str = include_str!("ui/icons.js");
 const LEAFLET_JS: &str = include_str!("ui/vendor/leaflet/leaflet.js");
@@ -79,6 +80,9 @@ pub(crate) struct State {
     pub(crate) doc: Option<(u64, Arc<kmz::Doc>)>,
     /// The streets of the last area worked on.
     pub(crate) streets: Option<(u64, Arc<crate::streets::Streets>)>,
+    /// The addresses of the towns whose homes are being counted, and the network opened there.
+    pub(crate) homes: Option<(Vec<u32>, Arc<crate::homes::Homes>)>,
+    pub(crate) homes_network: Arc<crate::homes::Network>,
     /// Name, logo and layer standard, put on every file made.
     pub(crate) company: Company,
     /// Files converted together, waiting to be packed: name and place.
@@ -92,6 +96,16 @@ pub(crate) struct State {
 pub struct ApiError {
     pub error: String,
     pub code: Option<String>,
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(e: anyhow::Error) -> Self {
+        let msg = format!("{e:#}");
+        ApiError {
+            error: strip_code(&msg),
+            code: error_code(&msg),
+        }
+    }
 }
 
 /// One user's working session: uploaded files, parsed drawings and a private
@@ -115,13 +129,7 @@ impl Session {
     }
     /// Runs one interface request, e.g. `cad/locate` with its JSON body.
     pub fn call(&mut self, route: &str, body: Value) -> std::result::Result<Value, ApiError> {
-        crate::api::run(&mut self.st, route, body).map_err(|e| {
-            let msg = format!("{e:#}");
-            ApiError {
-                error: strip_code(&msg),
-                code: error_code(&msg),
-            }
-        })
+        crate::api::run(&mut self.st, route, body).map_err(ApiError::from)
     }
     /// True once the interface asked to quit.
     pub fn quit_requested(&self) -> bool {
@@ -160,6 +168,7 @@ fn embedded(path: &str) -> Option<(&'static [u8], &'static str)> {
         "/budget.js" => (BUDGET_JS.as_bytes(), js),
         "/routes.js" => (ROUTES_JS.as_bytes(), js),
         "/poles.js" => (POLES_JS.as_bytes(), js),
+        "/homes.js" => (HOMES_JS.as_bytes(), js),
         "/i18n.js" => (I18N_JS.as_bytes(), js),
         "/icons.js" => (ICONS_JS.as_bytes(), js),
         "/vendor/leaflet/leaflet.js" => (LEAFLET_JS.as_bytes(), js),
@@ -180,13 +189,23 @@ fn embedded(path: &str) -> Option<(&'static [u8], &'static str)> {
     })
 }
 
-/// Routes that do not use the session, so the page can ask them while a long request holds it:
-/// the progress of a search for poles. `None` for every other route.
-pub fn unlocked(route: &str) -> Option<Value> {
-    (route == "poles/progress").then(|| {
-        let p = crate::bdgd::progress();
-        json!({"stage": p.stage, "done": p.done, "total": p.total})
-    })
+/// Routes that do not use the session, so the page can ask them while a long request holds it, or
+/// go on being used while they take long: the progress of a search for poles, and the newest homes
+/// on the power network. `None` for every other route.
+pub fn unlocked(route: &str, body: &Value) -> Option<Result<Value, ApiError>> {
+    let codes =
+        || -> Vec<u32> { serde_json::from_value(body["codes"].clone()).unwrap_or_default() };
+    let cache = crate::bdgd::cache_dir;
+    let out = match route {
+        "poles/progress" => {
+            let p = crate::bdgd::progress();
+            Ok(json!({"stage": p.stage, "done": p.done, "total": p.total}))
+        }
+        "homes/offer" => crate::homes::offer(&codes(), &cache()).map(|offer| json!(offer)),
+        "homes/fetch" => crate::homes::fetch_recent(&codes(), &cache()).map(|()| json!({})),
+        _ => return None,
+    };
+    Some(out.map_err(ApiError::from))
 }
 
 #[cfg(test)]
@@ -216,11 +235,13 @@ mod tests {
     #[test]
     fn progress_is_answered_without_the_session() {
         // Only the progress route skips the session; every other route waits for it.
-        let out = unlocked("poles/progress").expect("progress is unlocked");
+        let out = unlocked("poles/progress", &json!({}))
+            .and_then(Result::ok)
+            .expect("progress is unlocked");
         assert_eq!(out["stage"], "");
         assert_eq!(out["total"], 0);
-        assert!(unlocked("poles/load").is_none());
-        assert!(unlocked("poles/solve").is_none());
+        assert!(unlocked("poles/load", &json!({})).is_none());
+        assert!(unlocked("poles/solve", &json!({})).is_none());
     }
 
     #[test]

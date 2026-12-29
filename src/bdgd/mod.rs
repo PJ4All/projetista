@@ -6,6 +6,7 @@
 //! the cache, and returns the poles of those municipalities that lie in the box.
 
 pub mod gdb;
+pub mod power;
 mod remote;
 
 use crate::poles::Pole;
@@ -48,6 +49,22 @@ pub fn progress() -> Progress {
 
 pub(crate) fn report(stage: &'static str, done: u64, total: u64) {
     *PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = Progress { stage, done, total };
+}
+
+/// A zip over HTTP, of which only some files are read.
+pub(crate) fn open_zip(url: &str) -> Result<zip::ZipArchive<impl Read + io::Seek>> {
+    Ok(zip::ZipArchive::new(remote::RangeReader::open(url)?)?)
+}
+
+/// The municipalities (IBGE codes) that meet a box.
+pub fn municipalities(bbox: [f64; 4]) -> Result<Vec<u32>> {
+    let mut codes: Vec<u32> = remote::coverage(bbox)?
+        .into_iter()
+        .map(|area| area.municipality)
+        .collect();
+    codes.sort_unstable();
+    codes.dedup();
+    Ok(codes)
 }
 
 /// Where the poles of the distributors are kept between runs.
@@ -179,54 +196,29 @@ fn ensure_cached(item: &remote::Item, cache: &Path) -> Result<PathBuf> {
 
 /// Copies the pole table and its index out of the item's zip, reading only those parts over HTTP.
 fn build_cache(item: &remote::Item, partial: &Path) -> Result<()> {
-    let mut archive = zip::ZipArchive::new(remote::RangeReader::open(&remote::item_url(&item.id))?)
-        .context("BDGD_FORMAT: the BDGD file is not a zip")?;
-    // The geodatabase is a folder inside the zip; its catalog is table 1.
-    let catalog_path = archive
-        .file_names()
-        .filter_map(Result::ok)
-        .find(|name| name.ends_with("/a00000001.gdbtable"))
-        .map(|name| name.to_string())
-        .context("BDGD_FORMAT: the BDGD has no geodatabase catalog")?;
-    let folder = catalog_path
-        .trim_end_matches("a00000001.gdbtable")
-        .to_string();
-    let catalog = read_entry(&mut archive, &format!("{folder}a00000001.gdbtable"))?;
-    let catalog_index = read_entry(&mut archive, &format!("{folder}a00000001.gdbtablx"))?;
-    let oid = gdb::find_table(&catalog, &catalog_index, POLE_TABLE)?
-        .with_context(|| format!("BDGD_FORMAT: the BDGD has no {POLE_TABLE} table"))?;
-    let table = format!("{folder}a{oid:08x}");
-
+    let mut tables = remote::Tables::open(item)?;
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .compression_level(Some(1));
-    let entries = [
-        (format!("{table}.gdbtable"), "PONNOT.gdbtable"),
-        (format!("{table}.gdbtablx"), "PONNOT.gdbtablx"),
-    ];
-    let total = entries
-        .iter()
-        .map(|(from, _)| archive.by_name(from).map(|entry| entry.size()))
-        .sum::<std::result::Result<u64, _>>()?;
+    let index = tables.whole(POLE_TABLE, "gdbtablx")?;
+    let total = tables.unpacked(POLE_TABLE, "gdbtable")?;
     let mut writer = zip::ZipWriter::new(io::BufWriter::new(File::create(partial)?));
-    let mut done = 0;
     report("download", 0, total);
-    for (from, to) in &entries {
-        writer.start_file(*to, options)?;
-        let mut counted = Counted {
-            inner: archive.by_name(from)?,
-            done,
-            total,
-        };
-        io::copy(&mut counted, &mut writer)?;
-        done = counted.done;
-    }
+    writer.start_file("PONNOT.gdbtable", options)?;
+    let mut counted = Counted {
+        inner: tables.stream(POLE_TABLE)?,
+        done: 0,
+        total,
+    };
+    let copied = io::copy(&mut counted, &mut writer)?;
+    anyhow::ensure!(copied == total, "NETWORK: the pole table came incomplete");
+    writer.start_file("PONNOT.gdbtablx", options)?;
+    io::Write::write_all(&mut writer, &index)?;
     writer.finish()?;
     Ok(())
 }
 
-/// Counts the bytes read through it, for the progress of the download. `done` starts where the
-/// previous entries ended.
+/// Counts the bytes read through it, for the progress of the download.
 struct Counted<R> {
     inner: R,
     done: u64,

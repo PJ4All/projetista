@@ -7,7 +7,8 @@
 // The cables and the company are made up. The public data around them is kept here, so the pictures
 // come out the same every time: `poles.json` is what the program answers for `network.kml`, with poles
 // from ANEEL's BDGD (whose whole file has 180 MB), and `map-data.tar.xz` has the streets,
-// © OpenStreetMap contributors.
+// © OpenStreetMap contributors, the addresses and blocks of the 2022 Census, from IBGE,
+// and the count of homes on the power network, from ANEEL.
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path');
 const {chromium} = require('playwright'), sharp = require('sharp');
@@ -25,7 +26,7 @@ async function capture(browser, lang) {
   const shot = async name => {
     await settle(); await page.evaluate(() => document.querySelector('#toast').classList.remove('show')); await page.waitForTimeout(400);
     const png = await page.screenshot();
-    if (['project', 'company'].includes(name)) for (const width of [1000, 2000]) await sharp(png).resize(width).webp({quality: 84}).toFile(path.join(root, 'site', 'img', `${name}-${lang}-${width}.webp`));
+    if (['project', 'homes', 'company'].includes(name)) for (const width of [1000, 2000]) await sharp(png).resize(width).webp({quality: 84}).toFile(path.join(root, 'site', 'img', `${name}-${lang}-${width}.webp`));
     if (lang === 'en' && name !== 'project') await sharp(png).resize(1440).jpeg({quality: 84}).toFile(path.join(root, 'docs', 'screenshots', name + '.jpg'));
     console.log(lang, name);
   };
@@ -66,6 +67,12 @@ async function capture(browser, lang) {
   await page.click('nav [data-t=batch]');
   await open('#batch-drop', [kmz, ...['network_utm.dxf', 'network.kmz'].map(f => path.join(root, 'examples', f))]);
   await page.waitForFunction(() => !!batchView.data); await shot('batch');
+
+  await page.click('nav [data-t=homes]'); await page.fill('#homes-town', 'itauna');
+  await page.waitForSelector('#homes-towns.show'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => homes.tally && document.querySelectorAll('.homes-row').length > 9);
+  await page.click('.homes-row button >> nth=0'); await page.waitForFunction(() => homes.pick.kind === 'some' && homes.tally.homes < 9999);
+  await shot('homes');
   await page.close();
 }
 
