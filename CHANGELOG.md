@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.0
+
+### Added
+- **Poles without a file** (Poles → *Draw on the map*): type a street, a neighbourhood or a city, and its poles appear on the map. Click along the way and the cable follows the streets, or goes straight. It stays exactly where it was drawn, holds the poles that were clicked, and is undone, saved and exported like the others. *Draw cable* also adds cables to a project opened from a KMZ.
+- **Check the count of poles** (Poles → *Check*), so that nobody has to take the program's word for it:
+  - **Pole by pole**: goes along the cables and opens **Street View on the street, turned to the pole**. Say if it is there, if there is none, if it is not of that cable, move it or add one that is missing, all from the keyboard.
+  - **By lot**: check 30 poles and see how right the whole count is, with its margin.
+  - **Against a count made by hand**: open the KMZ in which the poles were marked in Google Maps or Earth. It shows how many are the same, what is only in one of them, and puts what was missing into the project.
+- The KMZ and the table say which poles were checked and carry the Street View link of each one.
+
+### Changed
+- In Poles, the list of long spans and stretches without poles is now called *Warnings*.
+
 ## 0.11.0
 
 ### Added

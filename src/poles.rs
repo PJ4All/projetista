@@ -313,6 +313,53 @@ pub fn link(
     }
 }
 
+/// Hangs the nearest cable on each of the poles `seen` holding one that no chain goes through, in its
+/// place along the cable. The other poles stay as they were.
+pub fn hang(
+    chains: &mut [Vec<(usize, f64)>],
+    poles: &[Pole],
+    cables: &[Vec<(f64, f64)>],
+    zone: u8,
+    south: bool,
+    seen: &[usize],
+) {
+    /// Farther than this, in metres, the cable was taken somewhere else since.
+    const NEAR_M: f64 = 40.0;
+    let project = |lon: f64, lat: f64| -> Point {
+        let (east, north) = geo::geo_to_utm_el(lat, lon, zone, south, GRS80);
+        [east, north]
+    };
+    let left: Vec<usize> = seen
+        .iter()
+        .copied()
+        .filter(|pole| chains.iter().flatten().all(|link| link.0 != *pole))
+        .collect();
+    if left.is_empty() {
+        return;
+    }
+    let lines: Vec<Vec<Point>> = cables
+        .iter()
+        .map(|line| line.iter().map(|&(lon, lat)| project(lon, lat)).collect())
+        .collect();
+    for pole in left {
+        let point = project(poles[pole].lon, poles[pole].lat);
+        let nearest = lines
+            .iter()
+            .enumerate()
+            .flat_map(|(cable, line)| {
+                passes(line, point, NEAR_M)
+                    .into_iter()
+                    .map(move |p| (cable, p))
+            })
+            .min_by(|a, b| a.1.1.abs().total_cmp(&b.1.1.abs()));
+        if let Some((cable, (along, _))) = nearest {
+            let chain = &mut chains[cable];
+            let at = chain.partition_point(|link| link.1 <= along);
+            chain.insert(at, (pole, along));
+        }
+    }
+}
+
 /// A cable drawn from pole to pole: its start, the poles it hangs from, its end. Where the poles
 /// are too far apart to be one span, it follows the cable between them.
 pub fn strung(

@@ -45,6 +45,7 @@ function kml(b64) {
 (async () => {
   const b = await chromium.launch();
   const page = await b.newPage({viewport: {width: 1440, height: 860}, acceptDownloads: true});
+  page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => m.type() === 'error' && !/ERR_|Failed to load/.test(m.text()) && errors.push(m.text()));
@@ -208,7 +209,59 @@ function kml(b64) {
   check(await page.evaluate(async () => (await api('poles/last')).project === null), 'clearing the history removes the kept project');
   await page.evaluate(() => openSettings(false));
 
-  const missing = await page.evaluate(() => { const keys = o => Object.keys(o).filter(k => /^(poles|err)\./.test(k)); return keys(I18N.en).filter(k => !(k in I18N.pt)).concat(keys(I18N.pt).filter(k => !(k in I18N.en))); });
+  // ---- checking: one by one, by lot, and against a count made by hand
+  load.lines = [main, [at(5, 205), at(595, 205)], [at(5, 405), at(595, 405)]]; load.names = ['BACKBONE', 'Norte', 'Leste'];
+  await page.setInputFiles('input[data-for=poles-cables]', {name: 'Projeto Centro.kmz', mimeType: 'application/zip', buffer: Buffer.from('x')}); await idle();
+  await page.evaluate(() => { window.opened = []; window.open = url => { window.opened.push(url); }; });
+  await page.click('#poles-check-go'); await page.click('#check-all');
+  const total = await page.evaluate(() => checkOrder().length), what = () => page.textContent('#check-what');
+  check(new RegExp(`Poste 1 de ${total}`).test(await what()) && await page.evaluate(() => checkWalk.id === pole.solved.cables[0].poles[0]), 'checking starts at the first pole of the first cable');
+  await page.click('#check-street');
+  const seen = new URL(await page.evaluate(() => opened[0])), eye = xy(seen.searchParams.get('viewpoint').split(',').map(Number).reverse()), first = await place('R0-0');
+  const turn = Math.atan2(first[0] - eye[0], first[1] - eye[1]) * 180 / Math.PI;
+  check(Math.abs(eye[1]) < .5 && Math.abs(turn - Number(seen.searchParams.get('heading'))) < 1.5, `Street View opens on the street, turned to the pole (${seen.searchParams.get('heading')}°)`);
+  await page.keyboard.press('s');
+  check(/Outra foto/.test(await page.textContent('#check-street')) && await page.evaluate(() => opened.length === 2 && opened[0] !== opened[1]), 'asked again, it opens from another place of the street');
+  if (shots) await page.screenshot({path: shots + '/poles-check.png'});
+  await page.keyboard.press('Enter');
+  check(await page.evaluate(() => pole.edit.poles['R0-0'].ok === true) && /Poste 2 de/.test(await what()), 'Enter says it is there and goes on');
+  let second = await page.evaluate(() => checkWalk.id);
+  await page.keyboard.press('x'); await page.waitForFunction(id => (pole.edit.poles[id] || {}).wrong && checkWalk.id !== id, second); await idle();
+  check(await page.evaluate(id => !pole.places.has(id), second), 'a pole that is not there leaves the count');
+  const third = await page.evaluate(() => checkWalk.id);
+  await page.keyboard.press('n'); await page.waitForFunction(id => (pole.edit.poles[id] || {}).banned && checkWalk.id !== id, third); await idle();
+  check(await page.evaluate(id => pole.places.has(id) && !pole.places.get(id).used, third), 'one of another cable stays on the map, out of the count');
+  await page.keyboard.press('a'); await page.waitForTimeout(100);
+  const [ax, ay] = await screen(await place('R0-4')); await page.mouse.click(ax + 60, ay + 40); await page.waitForFunction(() => pole.edit.added.length === 1); await idle();
+  check(await page.evaluate(() => checkState('N1') === 'ok' && pole.tool === 'select' && checkWalk.on), 'a missing pole is added without leaving the check');
+  await page.keyboard.press('Escape');
+  check(!(await page.isVisible('#poles-check-bar')) && /conferiu: 3. Certos: 1. Errados: 2/.test(await page.textContent('#poles-check')) && /acrescentou: 1/.test(await page.textContent('#poles-check')), 'and the tab says how it went: ' + (await page.textContent('#poles-check .check-said').catch(() => '')));
+  for (let i = 0; i < 4; i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(80); await idle(); }
+  check(await page.evaluate(() => !Object.values(pole.edit.poles).some(p => p.ok || p.wrong) && !pole.edit.added.length), 'every answer can be undone');
+
+  await page.click('#check-some'); await page.waitForFunction(() => checkWalk.on);
+  check(await page.evaluate(() => pole.edit.sample.length === 30 && new Set(pole.edit.sample).size === 30), '30 poles are drawn by lot');
+  for (let i = 0; i < 30; i++) await page.keyboard.press('Enter');
+  check(!(await page.isVisible('#poles-check-bar')) && /100% de acerto na amostra. Na contagem inteira, entre 89% e 100%/.test(await page.textContent('#poles-check')), 'and give the range of the whole count');
+
+  // By hand: the same poles 4 m away, without two of them, with one more, and a client far away.
+  const byHand = await page.evaluate(() => checkOrder().map(id => { const p = pole.places.get(id); return [p.lon, p.lat]; }));
+  const marks = byHand.slice(2).map(c => { const [x, y] = xy(c); return at(x + 3, y + 2.5); }), dot = ([lon, lat], name) => `<Placemark><name>${name}</name><Point><coordinates>${lon},${lat}</coordinates></Point></Placemark>`;
+  const hand = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Folder><name>Meus postes</name>${marks.map((c, i) => dot(c, i + 1)).join('')}${dot(at(560, -25), 'extra')}</Folder><Folder><name>Clientes</name>${dot(at(100, 5), 'Ana')}${dot(at(100, -400), 'Rui')}</Folder></Document></kml>`;
+  await page.setInputFiles('input[data-for=poles-mine]', {name: 'contagem.kml', mimeType: 'text/xml', buffer: Buffer.from(hand)});
+  await page.waitForFunction(() => pole.edit.mine);
+  const compared = () => page.evaluate(() => { const c = mineCompare(); return [c.marks.length, c.same.length, c.only.length, c.extra.length]; });
+  check(JSON.stringify(await compared()) === JSON.stringify([marks.length + 1, marks.length, 1, 2]), `the counts are compared: ${await compared()}`);
+  check(/Só na sua: 1/.test(await page.textContent('#poles-check')) && /Só no programa: 2/.test(await page.textContent('#poles-check')) && /a mais de 40 m dos cabos: 1/.test(await page.textContent('#poles-check')), 'with what is only in each one');
+  if (shots) await page.screenshot({path: shots + '/poles-mine.png'});
+  await page.click('#poles-check [data-take]'); await page.waitForFunction(() => pole.edit.added.length === 1 && !pole.working && !mineCompare().only.length, null, {timeout: 5000}).catch(() => {});
+  check(JSON.stringify(await compared()) === JSON.stringify([marks.length + 1, marks.length + 1, 0, 2]), 'a pole only in mine goes into the project');
+  await page.click('#poles-check [data-look]'); check(await page.isVisible('#poles-check-bar'), 'one only in the program can be looked at'); await page.keyboard.press('Escape');
+  sent = null; await page.click('#poles-export'); for (let i = 0; i < 60 && !sent; i++) await page.waitForTimeout(50);
+  const checkedFile = kml(sent.file.b64);
+  check(/Conferido/.test(checkedFile) && /map_action=pano&amp;viewpoint/.test(checkedFile), 'the file says which were checked, with their Street View');
+
+  const missing = await page.evaluate(() => { const keys = o => Object.keys(o).filter(k => /^(poles|check|err)\./.test(k)); return keys(I18N.en).filter(k => !(k in I18N.pt)).concat(keys(I18N.pt).filter(k => !(k in I18N.en))); });
   check(!missing.length, 'every text is in both languages ' + missing.join());
   check(asked <= 3, `the streets are asked once and kept (${asked})`);
   check(!errors.length, 'no console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));

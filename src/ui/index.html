@@ -471,7 +471,7 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
 .tool-strip .spin{margin:0 8px 0 4px;color:var(--acc)}
 #homes .map-search{top:66px}
 #poles .leaflet-top.leaflet-right{top:0}
-#homes-start.loading .drop,#homes-start.loading .find-town,#homes-start.loading .lately,#poles-start.loading .drop,#poles-start.loading #poles-last,#poles-start.loading .lately{opacity:.5;pointer-events:none}
+#homes-start.loading .drop,#homes-start.loading .find-town,#homes-start.loading .lately,#poles-start.loading .drop,#poles-start.loading .find-town,#poles-start.loading #poles-last,#poles-start.loading .lately{opacity:.5;pointer-events:none}
 .continue{all:unset;box-sizing:border-box;width:100%;display:flex;gap:12px;align-items:center;margin-top:10px;padding:10px 14px;border-radius:12px;cursor:pointer;color:var(--muted)}
 .continue:hover{background:var(--fill)}
 .continue b{display:block;font-size:13px;font-weight:600;color:var(--text)}
@@ -556,7 +556,8 @@ kbd{font:500 11px var(--mono);background:var(--solid);border:1px solid var(--lin
 .pole-more .danger{color:var(--err)}
 .pole-more svg{width:14px;height:14px}
 @media(max-width:1500px){.tool-strip kbd{display:none}}
-@media(max-width:1380px){.tool-strip button[data-tool] span{display:none}}
+@media(max-width:1380px){.tool-strip button[data-tool]:not([data-tool=draw]) span{display:none}}
+@media(max-width:1640px){#poles .legend-box{margin-top:52px!important}}
 @media(max-width:1080px){#poles .legend-box{margin-top:66px!important}}
 
 /* ---------- Project mode: the projects side by side */
@@ -713,6 +714,29 @@ html[data-theme=light] .route[data-kind=original]{--c:#64748b!important}
 .homes-pin .i{width:72%;height:72%;margin:0}.homes-pin.building{background:#1d4ed8;color:#fff;box-shadow:0 0 0 1.5px #fff,0 1px 4px rgba(0,0,0,.6)}.homes-pin.store{background:#0e7490;color:#fff}
 .homes-tag.n{background:none;box-shadow:none;padding:0;color:#fff;font-size:13px;text-shadow:0 0 3px #000,0 0 3px #000,0 1px 2px #000}
 .homes-tag.on{background:#1d4ed8;color:#fff}.homes-tag.on small{color:#dbeafe}
+.check-open{margin:10px var(--px) 0;flex:0 0 auto}
+.check-bar{position:absolute;z-index:890;bottom:100px;left:calc(var(--pw) + var(--gap) + 20px);right:20px;margin:0 auto;max-width:790px;padding:10px 12px;background:var(--solid);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:8px}
+.check-bar[hidden]{display:none}.split.collapsed .check-bar{left:20px}
+.check-top{display:flex;align-items:center;gap:6px}#check-what{flex:1;min-width:0;display:flex;align-items:baseline;gap:10px;font-size:12.5px}
+#check-what b{font-size:14px;white-space:nowrap}#check-what span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#check-what em{font-style:normal;font-weight:600;color:var(--ok);white-space:nowrap}#check-what em .i{width:13px;height:13px;vertical-align:-2px;margin-right:3px}
+.check-see,.check-say{display:flex;gap:6px;flex-wrap:wrap}.check-see .btn:first-child{flex:1}.check-say .btn{flex:1 1 auto;padding:0 10px;margin:0}.check-see .btn{margin:0}
+.check-bar kbd{font:600 10.5px var(--mono);opacity:.75;margin-left:4px}.check-say .yes .i{color:var(--ok)}.check-say .no .i{color:var(--err,#ef4444)}.check-say .btn.on{background:var(--acc-soft);color:var(--acc-ink)}
+.checking .map-hint{bottom:254px}
+.check-pin{width:16px;height:16px;box-sizing:border-box;display:grid;place-items:center;border-radius:50%;background:#1d4ed8;color:#fff;box-shadow:0 0 0 1.5px #fff}.check-pin .i{width:11px;height:11px;stroke-width:3.5}
+.check-pin.mine{width:14px;height:14px;margin:2px;border-radius:3px;transform:rotate(45deg);background:#d946ef}
+.check-box{margin:0 10px 12px;padding:12px;border:1px solid var(--line);border-radius:12px}.check-box h3{margin:0;font-size:13.5px}.check-box h4{margin:12px 0 2px;font-size:12.5px}
+.check-box p{font-size:12.5px;line-height:1.45;color:var(--muted);margin:4px 0 10px}.check-box .check-said{color:var(--text);margin:10px 0 0}
+.check-go{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.check-go .btn{flex:1 1 auto;margin:0}
+.check-row{display:flex;align-items:center;gap:4px;margin:0 0 0 -8px}.check-row .issue{flex:1;min-width:0}.check-row .issue span{min-width:0}.check-row .btn{flex:0 0 auto;margin:0}
+.check-key{flex:0 0 12px;height:12px;border-radius:50%;box-sizing:border-box;border:3px solid #facc15}.check-key.only{border:0;border-radius:3px;transform:rotate(45deg) scale(.85);background:#d946ef}
+#poles-tabs{gap:12px}
+/* The bar is where messages come up: while it is there they come above it. */
+body:has(.screen.active .check-bar:not([hidden])) .toast{bottom:240px}
+.place-row{gap:6px}.place-row input{flex:1;min-width:0}.place-row .btn{flex:0 0 auto;margin:0}
+.draw-bar #draw-what{flex:1;min-width:0;display:flex;align-items:baseline;gap:10px;font-size:12.5px}.draw-bar #draw-what b{font-size:14px}.draw-bar #draw-what span{color:var(--muted)}
+.draw-bar .find-town{flex:0 1 260px;min-width:0}.find-town.up .ac-list{top:auto;bottom:calc(100% + 4px)}
+.draw-bar .seg{flex:1 1 220px;margin:0}
 /* ---------- many files, company, reading aids */
 .batch{list-style:none;margin:10px 0 0;padding:0;max-height:320px;overflow:auto}
 .batch:empty{display:none}
@@ -1017,6 +1041,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
   <div class="map" id="poles-map"></div>
   <div class="tool-strip" id="poles-tools" role="toolbar" hidden>
     <button type="button" data-tool="select" aria-pressed="false" data-i18n-title="poles.tool_select_t"><i data-icon="crosshair"></i><span data-i18n="poles.tool_select">Select</span><kbd>V</kbd></button>
+    <button type="button" data-tool="draw" aria-pressed="false" data-i18n-title="draw.tool_t"><i data-icon="pencil"></i><span data-i18n="draw.tool">Draw cable</span><kbd>D</kbd></button>
     <button type="button" data-tool="pull" aria-pressed="false" data-i18n-title="poles.tool_pull_t"><i data-icon="route"></i><span data-i18n="poles.tool_pull">Pull cable</span><kbd>P</kbd></button>
     <button type="button" data-tool="move" aria-pressed="false" data-i18n-title="poles.tool_move_t"><i data-icon="move"></i><span data-i18n="poles.tool_move">Move pole</span><kbd>G</kbd></button>
     <button type="button" data-tool="add" aria-pressed="false" data-i18n-title="poles.tool_add_t"><i data-icon="plus"></i><span data-i18n="poles.tool_add">Add pole</span><kbd>A</kbd></button>
@@ -1024,6 +1049,27 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
     <button type="button" class="only-icon" id="poles-undo" data-i18n-title="poles.undo_t"><i data-icon="undo-2"></i></button>
     <button type="button" class="only-icon flip" id="poles-redo" data-i18n-title="poles.redo_t"><i data-icon="undo-2"></i></button>
     <span class="spin" id="poles-busy" hidden></span>
+  </div>
+  <div class="check-bar" id="poles-check-bar" role="toolbar" data-i18n-aria="check.walk" hidden>
+    <div class="check-top"><button type="button" class="iconbtn" id="check-back" data-i18n-title="check.back"><i data-icon="chevron-left"></i></button>
+      <div id="check-what" aria-live="polite"></div>
+      <button type="button" class="iconbtn" id="check-next" data-i18n-title="check.next"><i data-icon="chevron-right"></i></button>
+      <button type="button" class="iconbtn" id="check-close" data-i18n-title="check.close"><i data-icon="x"></i></button></div>
+    <div class="check-see"><button type="button" class="btn" id="check-street"><i data-icon="external-link"></i><span data-i18n="check.street">See in Street View</span><kbd>S</kbd></button>
+      <button type="button" class="btn sec" id="check-maps"><i data-icon="map-pin"></i><span>Google Maps</span></button></div>
+    <div class="check-say"><button type="button" class="btn sec yes" id="check-right"><i data-icon="check"></i><span data-i18n="check.right">It is there</span><kbd>Enter</kbd></button>
+      <button type="button" class="btn sec no" id="check-wrong"><i data-icon="x"></i><span data-i18n="check.wrong">There is none</span><kbd>X</kbd></button>
+      <button type="button" class="btn sec" id="check-other"><span data-i18n="check.other">Not on it</span><kbd>N</kbd></button>
+      <button type="button" class="btn sec" id="check-move"><i data-icon="move"></i><span data-i18n="check.move">Move</span><kbd>G</kbd></button>
+      <button type="button" class="btn sec" id="check-add"><i data-icon="plus"></i><span data-i18n="check.missing">One is missing</span><kbd>A</kbd></button></div>
+  </div>
+  <div class="check-bar draw-bar" id="poles-draw-bar" role="toolbar" data-i18n-aria="draw.tool" hidden>
+    <div class="check-top"><div id="draw-what" aria-live="polite"></div>
+      <div class="find-town up"><input type="text" id="draw-place" autocomplete="off" spellcheck="false" data-i18n-ph="draw.go" data-i18n-aria="draw.go"><div class="ac-list" id="draw-places" data-i18n-aria="draw.go"></div></div>
+      <button type="button" class="iconbtn" id="draw-close" data-i18n-title="draw.close"><i data-icon="x"></i></button></div>
+    <div class="check-say"><div class="seg" id="draw-way" role="group"><button type="button" data-straight="" data-i18n="draw.street">Along the streets</button><button type="button" data-straight="1" data-i18n="draw.straight">Straight</button></div>
+      <button type="button" class="btn sec" id="draw-back"><i data-icon="undo-2"></i><span data-i18n="draw.back">Undo point</span></button>
+      <button type="button" class="btn" id="draw-done"><i data-icon="check"></i><span data-i18n="draw.finish">Finish cable</span><kbd>Enter</kbd></button></div>
   </div>
   <div class="panel glass">
     <div id="poles-start">
@@ -1033,6 +1079,11 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
         <p data-i18n="poles.sub">Open the cables KMZ.</p></div>
       </div>
       <div class="sec">
+        <div class="find-town"><label class="f" for="poles-place" data-i18n="draw.place">Draw on the map</label>
+          <div class="row place-row"><input type="text" id="poles-place" autocomplete="off" spellcheck="false" data-i18n-ph="draw.place_ph"><button type="button" class="btn" id="poles-place-go"><i data-icon="pencil"></i><span data-i18n="draw.start">Draw</span></button></div>
+          <div class="ac-list" id="poles-places" data-i18n-aria="draw.place"></div></div>
+        <p class="muted" data-i18n="draw.place_s"></p>
+        <div class="or" data-i18n="homes.or">or</div>
         <div class="drop" role="button" tabindex="0" data-accept=".kmz,.kml,.projetista" id="poles-cables"></div>
         <div id="poles-last" hidden><button type="button" class="continue" id="poles-continue"><i data-icon="rotate-ccw"></i><span><b data-i18n="poles.continue">Continue where you stopped</b><small id="poles-last-name"></small></span></button></div>
         <div class="pbar" id="poles-progress" hidden>
@@ -1049,11 +1100,13 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
         <button class="iconbtn" id="poles-new" data-i18n-title="poles.open_other"><i data-icon="folder-open"></i></button>
       </div>
       <div class="cb stats" id="poles-stats"></div>
+      <button type="button" class="btn sec check-open" id="poles-check-go"><i data-icon="eye"></i><span></span></button>
       <div class="status warn trouble" id="poles-trouble" hidden><i data-icon="triangle-alert"></i><div><span id="poles-trouble-text"></span><br><button type="button" class="link" id="poles-retry" data-i18n="poles.retry">Try again</button></div></div>
       <div class="tabs" id="poles-tabs" role="tablist">
         <button type="button" role="tab" data-tab="cables" data-i18n="poles.cables">Cables</button>
         <button type="button" role="tab" data-tab="poles" data-i18n="poles.title">Poles</button>
-        <button type="button" role="tab" data-tab="issues"><span data-i18n="poles.tab_issues">Check</span><em id="poles-issue-count"></em></button>
+        <button type="button" role="tab" data-tab="check" data-i18n="check.tab">Check</button>
+        <button type="button" role="tab" data-tab="issues"><span data-i18n="poles.tab_issues">Warnings</span><em id="poles-issue-count"></em></button>
         <button type="button" role="tab" data-tab="options" data-i18n="poles.tab_options">Options</button>
         <button type="button" role="tab" data-tab="cost" data-i18n="poles.tab_cost">Cost</button>
       </div>
@@ -1069,6 +1122,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
         <p class="muted" id="poles-count"></p>
         <div id="poles-pole-list" class="scroll"></div>
       </div>
+      <div class="tab" id="poles-tab-check" hidden><div id="poles-check" class="scroll"></div><div hidden><div class="drop" data-accept=".kmz,.kml" id="poles-mine"></div></div></div>
       <div class="tab" id="poles-tab-issues" hidden><div id="poles-issues" class="scroll"></div></div>
       <div class="tab" id="poles-tab-cost" hidden><div class="scroll">
         <label class="opt"><span><b data-i18n="price.on">Work out the costs</b><small data-i18n="price.on_s"></small></span><span class="switch"><input type="checkbox" id="poles-price" data-price-on><i></i></span></label>
@@ -1491,6 +1545,8 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[role=button]:focus-v
 <script src="/office.js"></script>
 <script src="/routes.js"></script>
 <script src="/homes.js"></script>
+<script src="/polecheck.js"></script>
+<script src="/poledraw.js"></script>
 <script src="/poles.js"></script>
 </body>
 </html>
